@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,8 @@ data class ActiveSessionSnapshot(
   val isAppInForeground: Boolean = false,
 )
 
+private data class TouchPacket(val x: Int, val y: Int, val phase: TouchPhase)
+
 /**
  * App-scoped orchestrator that owns the live Companion Link + AirPlay 2 / MRP sessions, merges
  * freshly discovered mDNS ports into saved devices, and publishes unified state to the UI,
@@ -54,11 +57,31 @@ class AtvSessionManager(
   private var airplayEventsJob: Job? = null
   private var lastConnectedId: String? = null
 
+  /**
+   * Single FIFO queue for `_hidT` touch events so Press -> Hold -> Release packets are guaranteed
+   * to cross UniFFI and arrive at tvOS in strict chronological order with monotonic timestamps.
+   */
+  private val touchChannel = Channel<TouchPacket>(Channel.UNLIMITED)
+
   val clientName: String = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android Remote"
 
   init {
     discovery.start()
+    startTouchDispatcher()
     observeSelection()
+  }
+
+  private fun startTouchDispatcher() {
+    scope.launch {
+      for (pkt in touchChannel) {
+        val comp = companion ?: continue
+        try {
+          comp.touch(pkt.x, pkt.y, pkt.phase)
+        } catch (ex: CancellationException) {
+          throw ex
+        } catch (_: Exception) {}
+      }
+    }
   }
 
   private fun observeSelection() {
@@ -98,11 +121,18 @@ class AtvSessionManager(
               selected
             }
 
+          val prevDevice = _state.value.activeDevice
+          val airplayNewlyAdded =
+            prevDevice?.id == resolved.id &&
+              prevDevice.airplayCredentials.isNullOrBlank() &&
+              !resolved.airplayCredentials.isNullOrBlank()
+
           _state.update { it.copy(activeDevice = resolved) }
 
           val currentConn = _state.value.connectionState
           val shouldConnect =
             lastConnectedId != resolved.id ||
+              airplayNewlyAdded ||
               currentConn == ConnectionState.Disconnected ||
               (currentConn == ConnectionState.Error &&
                 live?.companionPort != null &&
@@ -159,7 +189,7 @@ class AtvSessionManager(
           it.copy(
             connectionState = ConnectionState.Error,
             connectionError =
-              "Apple TV Companion port not found via mDNS yet. Make sure both devices are on the same Wi-Fi.",
+              "Apple TV port not found via mDNS yet. Make sure both devices are on the same Wi-Fi.",
           )
         }
         return@launch
@@ -177,7 +207,6 @@ class AtvSessionManager(
 
         val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
         val initialText = runCatching { comp.currentTextInput() }.getOrNull()
-        val initialVol = runCatching { comp.getVolume() }.getOrNull()
         val initialCaptions = runCatching { comp.getCaptionsEnabled() }.getOrNull()
 
         _state.update {
@@ -186,15 +215,19 @@ class AtvSessionManager(
             connectionError = null,
             powerState = initialPower,
             textInput = initialText,
-            volumeLevel = initialVol,
-            supportsAbsoluteVolume = initialVol != null,
+            // Absolute volume slider is gated strictly by MRP VolumeCapabilities (HomePod /
+            // AirPlay speakers), never by Companion _iMC (which reports true for relative-only
+            // HDMI-CEC TVs where SetVolume is a no-op).
+            supportsAbsoluteVolume = false,
+            volumeLevel = null,
             captionsEnabled = initialCaptions,
           )
         }
 
-        // Persist fresh ephemeral port silently so cold starts are faster.
         if (device.companionPort != resolvedPort) {
-          runCatching { deviceStore.saveDevice(device.copy(companionPort = resolvedPort)) }
+          try {
+            deviceStore.saveDevice(device.copy(companionPort = resolvedPort))
+          } catch (_: Exception) {}
         }
 
         listenToCompanionEvents(comp, device)
@@ -212,11 +245,11 @@ class AtvSessionManager(
         return@launch
       }
 
-      // Connect AirPlay 2 / MRP in parallel for live Now Playing + artwork.
+      // Connect AirPlay 2 / MRP in parallel for live Now Playing + artwork + absolute volume.
       val airplayCreds = device.airplayCredentials
       if (!airplayCreds.isNullOrBlank()) {
         launch {
-          runCatching {
+          try {
             val ap =
               backend.connectAirPlay(
                 host = device.host,
@@ -227,10 +260,21 @@ class AtvSessionManager(
             airplay = ap
             airplayEventsJob?.cancel()
             airplayEventsJob = scope.launch {
-              ap.nowPlaying.collect { np -> _state.update { it.copy(nowPlaying = np) } }
+              ap.nowPlaying.collect { np ->
+                _state.update {
+                  it.copy(
+                    nowPlaying = np,
+                    supportsAbsoluteVolume = np.supportsAbsoluteVolume,
+                    volumeLevel = if (np.supportsAbsoluteVolume) np.volumeLevel else null,
+                  )
+                }
+              }
             }
+          } catch (ex: CancellationException) {
+            throw ex
+          } catch (ex: Exception) {
+            Log.w(TAG, "AirPlay/MRP connect failed (non-fatal)", ex)
           }
-            .onFailure { ex -> Log.w(TAG, "AirPlay/MRP connect failed (non-fatal)", ex) }
         }
       }
     }
@@ -253,17 +297,7 @@ class AtvSessionManager(
           is CompanionSessionEvent.TextInputStopped -> {
             _state.update { it.copy(textInput = null) }
           }
-          is CompanionSessionEvent.MediaControlFlagsChanged -> {
-            val supportsVol = (event.flags and 0x0100L) != 0L
-            if (supportsVol) {
-              val vol = runCatching { comp.getVolume() }.getOrNull()
-              _state.update {
-                it.copy(supportsAbsoluteVolume = true, volumeLevel = vol ?: it.volumeLevel)
-              }
-            } else {
-              _state.update { it.copy(supportsAbsoluteVolume = false) }
-            }
-          }
+          is CompanionSessionEvent.MediaControlFlagsChanged -> Unit
           is CompanionSessionEvent.Disconnected -> {
             Log.w(TAG, "Companion disconnected: ${event.reason}")
             _state.update {
@@ -273,7 +307,6 @@ class AtvSessionManager(
                 textInput = null,
               )
             }
-            // Auto-reconnect after brief backoff if this device is still selected.
             delay(2000)
             if (_state.value.activeDevice?.id == device.id) {
               connectTo(_state.value.activeDevice ?: device)
@@ -289,10 +322,24 @@ class AtvSessionManager(
     airplayEventsJob?.cancel()
     companionEventsJob = null
     airplayEventsJob = null
-    runCatching { companion?.close() }
-    runCatching { airplay?.close() }
+    try {
+      companion?.close()
+    } catch (_: Exception) {}
+    try {
+      airplay?.close()
+    } catch (_: Exception) {}
     companion = null
     airplay = null
+  }
+
+  private inline fun fireAndForget(crossinline block: suspend () -> Unit) {
+    scope.launch {
+      try {
+        block()
+      } catch (ex: CancellationException) {
+        throw ex
+      } catch (_: Exception) {}
+    }
   }
 
   fun refreshAppsAndAccounts() {
@@ -310,139 +357,140 @@ class AtvSessionManager(
 
   fun pressButton(button: RemoteButton, holdMs: Long = 30L) {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.pressButton(button, holdMs) } }
+    fireAndForget { comp.pressButton(button, holdMs) }
   }
 
   fun hidCommand(down: Boolean, button: RemoteButton) {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.hidCommand(down, button) } }
+    fireAndForget { comp.hidCommand(down, button) }
   }
 
   fun touch(x: Int, y: Int, phase: TouchPhase) {
-    val comp = companion ?: return
-    scope.launch { runCatching { comp.touch(x, y, phase) } }
+    if (companion == null) return
+    touchChannel.trySend(TouchPacket(x, y, phase))
   }
 
   fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long = 160L) {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.swipe(startX, startY, endX, endY, durationMs) } }
+    fireAndForget { comp.swipe(startX, startY, endX, endY, durationMs) }
   }
 
   fun click() {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.click() } }
+    fireAndForget { comp.click() }
   }
 
   fun togglePower() {
     val comp = companion ?: return
     val awake = _state.value.powerState.isAwake
-    scope.launch { runCatching { if (awake) comp.sleep() else comp.wake() } }
+    fireAndForget { if (awake) comp.sleep() else comp.wake() }
   }
 
   fun wake() {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.wake() } }
+    fireAndForget { comp.wake() }
   }
 
   fun sleep() {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.sleep() } }
+    fireAndForget { comp.sleep() }
   }
 
   fun openControlCenter() {
-    // Holding Home (TV) for ~800ms opens tvOS Control Center reliably across tvOS 17-27.
     pressButton(RemoteButton.Home, holdMs = 800L)
   }
 
   fun togglePlayPause() {
-    scope.launch {
-      val ap = airplay
-      if (ap != null) {
-        runCatching { ap.togglePlayPause() }
-          .onFailure { runCatching { companion?.pressButton(RemoteButton.PlayPause) } }
-      } else {
-        runCatching { companion?.pressButton(RemoteButton.PlayPause) }
-      }
+    // Companion HID PlayPause matches the physical Siri Remote button and works across every app,
+    // even when MRP has no active player or an app ignores MRP TogglePlayPause.
+    val comp = companion
+    if (comp != null) {
+      fireAndForget { comp.pressButton(RemoteButton.PlayPause) }
+    } else {
+      fireAndForget { airplay?.togglePlayPause() }
     }
   }
 
   fun play() {
-    scope.launch {
-      runCatching { airplay?.play() }
-        .onFailure { runCatching { companion?.pressButton(RemoteButton.PlayPause) } }
+    fireAndForget {
+      val ap = airplay
+      if (ap != null && _state.value.nowPlaying.hasContent) {
+        ap.play()
+      } else {
+        companion?.pressButton(RemoteButton.PlayPause)
+      }
     }
   }
 
   fun pause() {
-    scope.launch {
-      runCatching { airplay?.pause() }
-        .onFailure { runCatching { companion?.pressButton(RemoteButton.PlayPause) } }
+    fireAndForget {
+      val ap = airplay
+      if (ap != null && _state.value.nowPlaying.hasContent) {
+        ap.pause()
+      } else {
+        companion?.pressButton(RemoteButton.PlayPause)
+      }
     }
   }
 
   fun nextTrack() {
-    scope.launch { runCatching { airplay?.nextTrack() } }
+    fireAndForget { airplay?.nextTrack() }
   }
 
   fun previousTrack() {
-    scope.launch { runCatching { airplay?.previousTrack() } }
+    fireAndForget { airplay?.previousTrack() }
   }
 
   fun skipForward(seconds: Double = 10.0) {
-    scope.launch {
+    fireAndForget {
       val comp = companion
-      val ap = airplay
-      if (ap != null) {
-        runCatching { ap.skipForward(seconds.toFloat()) }
-          .onFailure { runCatching { comp?.skipBy(seconds) } }
-      } else {
-        runCatching { comp?.skipBy(seconds) }
+      if (comp != null) {
+        try {
+          comp.skipBy(seconds)
+          return@fireAndForget
+        } catch (_: Exception) {}
       }
+      airplay?.skipForward(seconds.toFloat())
     }
   }
 
   fun skipBackward(seconds: Double = 10.0) {
-    scope.launch {
+    fireAndForget {
       val comp = companion
-      val ap = airplay
-      if (ap != null) {
-        runCatching { ap.skipBackward(seconds.toFloat()) }
-          .onFailure { runCatching { comp?.skipBy(-seconds) } }
-      } else {
-        runCatching { comp?.skipBy(-seconds) }
+      if (comp != null) {
+        try {
+          comp.skipBy(-seconds)
+          return@fireAndForget
+        } catch (_: Exception) {}
       }
+      airplay?.skipBackward(seconds.toFloat())
     }
   }
 
   fun seekTo(seconds: Double) {
-    scope.launch { runCatching { airplay?.seekTo(seconds) } }
+    fireAndForget { airplay?.seekTo(seconds) }
   }
 
   fun volumeUp() {
     pressButton(RemoteButton.VolumeUp)
-    refreshVolumeSoon()
   }
 
   fun volumeDown() {
     pressButton(RemoteButton.VolumeDown)
-    refreshVolumeSoon()
   }
 
   fun setVolume(level: Float) {
-    val comp = companion ?: return
     val clamped = level.coerceIn(0f, 1f)
     _state.update { it.copy(volumeLevel = clamped) }
-    scope.launch { runCatching { comp.setVolume(clamped) } }
-  }
-
-  private fun refreshVolumeSoon() {
-    val comp = companion ?: return
-    if (!_state.value.supportsAbsoluteVolume) return
-    scope.launch {
-      delay(250)
-      runCatching { comp.getVolume() }
-        .getOrNull()
-        ?.let { v -> _state.update { it.copy(volumeLevel = v) } }
+    fireAndForget {
+      val ap = airplay
+      if (ap != null) {
+        try {
+          ap.setVolume(clamped)
+          return@fireAndForget
+        } catch (_: Exception) {}
+      }
+      companion?.setVolume(clamped)
     }
   }
 
@@ -450,17 +498,17 @@ class AtvSessionManager(
     val comp = companion ?: return
     val next = !(_state.value.captionsEnabled ?: false)
     _state.update { it.copy(captionsEnabled = next) }
-    scope.launch { runCatching { comp.setCaptionsEnabled(next) } }
+    fireAndForget { comp.setCaptionsEnabled(next) }
   }
 
   fun launchApp(bundleIdOrUrl: String) {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.launchApp(bundleIdOrUrl) } }
+    fireAndForget { comp.launchApp(bundleIdOrUrl) }
   }
 
   fun switchAccount(accountId: String) {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.switchAccount(accountId) } }
+    fireAndForget { comp.switchAccount(accountId) }
   }
 
   fun refreshTextInput() {
@@ -473,58 +521,50 @@ class AtvSessionManager(
 
   fun insertText(text: String) {
     val comp = companion ?: return
-    scope.launch {
-      runCatching { comp.textInputInsert(text) }
-        .onSuccess {
-          _state.update { st ->
-            st.copy(textInput = st.textInput?.let { it.copy(text = it.text + text) })
-          }
-        }
+    fireAndForget {
+      comp.textInputInsert(text)
+      _state.update { st ->
+        st.copy(textInput = st.textInput?.let { it.copy(text = it.text + text) })
+      }
     }
   }
 
   fun deleteBackward(count: Int) {
     if (count <= 0) return
     val comp = companion ?: return
-    scope.launch {
-      runCatching { comp.textInputDeleteBackward(count) }
-        .onSuccess {
-          _state.update { st ->
-            st.copy(
-              textInput =
-                st.textInput?.let { ti ->
-                  val newLen = (ti.text.length - count).coerceAtLeast(0)
-                  ti.copy(text = ti.text.substring(0, newLen))
-                },
-            )
-          }
-        }
+    fireAndForget {
+      comp.textInputDeleteBackward(count)
+      _state.update { st ->
+        st.copy(
+          textInput =
+            st.textInput?.let { ti ->
+              val newLen = (ti.text.length - count).coerceAtLeast(0)
+              ti.copy(text = ti.text.substring(0, newLen))
+            },
+        )
+      }
     }
   }
 
   fun setText(text: String) {
     val comp = companion ?: return
-    scope.launch {
-      runCatching { comp.textInputSet(text) }
-        .onSuccess {
-          _state.update { st -> st.copy(textInput = st.textInput?.copy(text = text)) }
-        }
+    fireAndForget {
+      comp.textInputSet(text)
+      _state.update { st -> st.copy(textInput = st.textInput?.copy(text = text)) }
     }
   }
 
   fun clearText() {
     val comp = companion ?: return
-    scope.launch {
-      runCatching { comp.textInputClear() }
-        .onSuccess {
-          _state.update { st -> st.copy(textInput = st.textInput?.copy(text = "")) }
-        }
+    fireAndForget {
+      comp.textInputClear()
+      _state.update { st -> st.copy(textInput = st.textInput?.copy(text = "")) }
     }
   }
 
   fun submitText() {
     val comp = companion ?: return
-    scope.launch { runCatching { comp.textInputSubmit() } }
+    fireAndForget { comp.textInputSubmit() }
   }
 
   companion object {

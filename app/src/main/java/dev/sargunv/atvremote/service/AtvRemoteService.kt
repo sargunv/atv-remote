@@ -139,22 +139,29 @@ class AtvRemoteService : Service() {
   private fun updateMediaSession(snapshot: ActiveSessionSnapshot) {
     val np = snapshot.nowPlaying
     val deviceName = snapshot.activeDevice?.name ?: "Apple TV"
+    val active = np.hasContent
 
     val meta =
       MediaMetadata.Builder()
-        .putString(MediaMetadata.METADATA_KEY_TITLE, np.title ?: deviceName)
+        .putString(
+          MediaMetadata.METADATA_KEY_TITLE,
+          if (active) np.title ?: deviceName else deviceName,
+        )
         .putString(
           MediaMetadata.METADATA_KEY_ARTIST,
-          np.artist ?: np.appName ?: snapshot.powerState.name,
+          if (active) np.artist ?: np.appName ?: snapshot.powerState.name
+          else snapshot.powerState.name,
         )
         .apply {
-          np.album?.let { putString(MediaMetadata.METADATA_KEY_ALBUM, it) }
-          np.durationSecs?.let {
-            putLong(MediaMetadata.METADATA_KEY_DURATION, (it * 1000.0).toLong())
-          }
-          np.artworkBytes?.let { bytes ->
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bmp ->
-              putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
+          if (active) {
+            np.album?.let { putString(MediaMetadata.METADATA_KEY_ALBUM, it) }
+            np.durationSecs?.let {
+              putLong(MediaMetadata.METADATA_KEY_DURATION, (it * 1000.0).toLong())
+            }
+            np.artworkBytes?.let { bytes ->
+              BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bmp ->
+                putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
+              }
             }
           }
         }
@@ -202,12 +209,13 @@ class AtvRemoteService : Service() {
       )
 
     val np = snapshot.nowPlaying
+    val active = np.hasContent
     val deviceName = snapshot.activeDevice?.name ?: "Apple TV"
-    val title = np.title ?: deviceName
+    val title = if (active) np.title ?: deviceName else deviceName
     val subtitle =
       when {
-        !np.artist.isNullOrBlank() -> np.artist
-        !np.appName.isNullOrBlank() -> np.appName
+        active && !np.artist.isNullOrBlank() -> np.artist
+        active && !np.appName.isNullOrBlank() -> np.appName
         snapshot.connectionState == ConnectionState.Connected ->
           "Connected · ${snapshot.powerState.name}"
         snapshot.connectionState == ConnectionState.Connecting -> "Connecting…"
@@ -257,8 +265,10 @@ class AtvRemoteService : Service() {
             .setShowActionsInCompactView(0, 1, 2),
         )
 
-    np.artworkBytes?.let { bytes ->
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { builder.setLargeIcon(it) }
+    if (active) {
+      np.artworkBytes?.let { bytes ->
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { builder.setLargeIcon(it) }
+      }
     }
 
     return builder.build()

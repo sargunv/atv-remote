@@ -104,7 +104,7 @@ dependencies = [
 [[package]]
 name = "atv"
 version = "0.1.0"
-source = "git+https://github.com/sargunv/domusd.git?rev=a6da46242f5b5533f64a67db40e3f3ed7142fbbb#a6da46242f5b5533f64a67db40e3f3ed7142fbbb"
+source = "git+https://github.com/sargunv/domusd.git?rev=238eaf935822a696b2964a0bc8b8d1229b2de047#238eaf935822a696b2964a0bc8b8d1229b2de047"
 dependencies = [
  "anyhow",
  "chacha20poly1305",

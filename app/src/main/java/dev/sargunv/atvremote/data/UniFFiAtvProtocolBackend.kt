@@ -204,6 +204,8 @@ private class UniFFiAirPlaySession(private val inner: FfiAirPlayClient) : AirPla
 
   override suspend fun seekTo(seconds: Double) = inner.seekTo(seconds)
 
+  override suspend fun setVolume(level: Float) = inner.setVolume(level)
+
   override suspend fun requestArtwork(width: Int, height: Int) {
     inner.requestArtwork(width.toDouble(), height.toDouble())
   }
@@ -324,4 +326,6 @@ private fun FfiNowPlaying.toDomain(): NowPlayingState =
     playbackRate = playbackRate,
     artworkBytes = artworkBytes,
     artworkMimeType = artworkMimeType,
+    supportsAbsoluteVolume = supportsAbsoluteVolume,
+    volumeLevel = volumeLevel,
   )

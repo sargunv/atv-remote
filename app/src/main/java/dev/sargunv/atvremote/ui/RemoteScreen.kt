@@ -34,13 +34,13 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -58,6 +58,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +93,8 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
   val session = ui.session
   val connected = session.connectionState == ConnectionState.Connected
 
+  var isWideLayout by remember { mutableStateOf(false) }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     topBar = {
@@ -109,6 +114,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
     ) {
       val isWide = maxWidth >= 680.dp
+      isWideLayout = isWide
 
       if (session.activeDevice == null) {
         EmptyStateOnboarding(
@@ -138,7 +144,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
               modifier = Modifier.fillMaxSize().padding(20.dp),
               verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-              if (session.textInput != null) {
+              if (session.textInput != null || ui.showKeyboardSheet) {
                 TvKeyboardContent(
                   session = session.textInput,
                   onInsertText = viewModel::insertText,
@@ -189,6 +195,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onSelectDevice = viewModel::selectDevice,
       onRemoveDevice = viewModel::removeDevice,
       onStartPairing = viewModel::startPairing,
+      onStartNowPlayingPairing = viewModel::startNowPlayingPairing,
       onSubmitCompanionPin = viewModel::submitCompanionPin,
       onSubmitAirPlayPin = viewModel::submitAirPlayPin,
       onSkipAirPlay = viewModel::skipAirPlayPairing,
@@ -212,7 +219,9 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
     )
   }
 
-  if (ui.showKeyboardSheet) {
+  // Only present the modal keyboard sheet on compact screens; wide/unfolded layouts render the
+  // keyboard inline in the right pane to avoid duplicate keyboard UIs.
+  if (ui.showKeyboardSheet && !isWideLayout) {
     TvKeyboardBottomSheet(
       session = session.textInput,
       onDismiss = viewModel::closeKeyboardSheet,
@@ -315,34 +324,34 @@ private fun RemotePrimaryPane(
       )
     }
 
-    // Expressive connected segmented toggle: Touchpad vs D-Pad
+    // Expressive connected segmented toggle: unified Clickpad swipe behavior (Flick vs Glide).
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
       ToggleButton(
-        checked = ui.settings.navigationMode == NavigationMode.Touchpad,
-        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.Touchpad) },
+        checked = ui.settings.navigationMode == NavigationMode.FlickPad,
+        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.FlickPad) },
         shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-        modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-      ) {
-        Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Touchpad")
-      }
-      ToggleButton(
-        checked = ui.settings.navigationMode == NavigationMode.DPad,
-        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.DPad) },
-        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
         modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
       ) {
         Icon(Icons.Rounded.Gamepad, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("D-pad")
+        Text("Flick pad")
+      }
+      ToggleButton(
+        checked = ui.settings.navigationMode == NavigationMode.GlidePad,
+        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.GlidePad) },
+        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+        modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+      ) {
+        Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Glide pad")
       }
     }
 
-    // Hero Touchpad / D-pad surface
+    // Unified Clickpad (clickable directional ring + center OK + touch-sensitive swipe)
     NavigationPad(
       mode = ui.settings.navigationMode,
       enabled = connected,
@@ -353,7 +362,7 @@ private fun RemotePrimaryPane(
       modifier = Modifier.fillMaxWidth().weight(1f),
     )
 
-    // Row 1: Back, TV / Home (hold for Control Center), Siri
+    // Row 1: Back, TV / Home, Control Center
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -387,16 +396,17 @@ private fun RemotePrimaryPane(
         modifier = Modifier.weight(1f),
       )
       RemoteActionPill(
-        icon = Icons.Rounded.Mic,
-        label = "Siri",
+        icon = Icons.Rounded.Tune,
+        label = "Control",
+        contentDescription = "Control Center",
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.pressButton(RemoteButton.Siri)
+          viewModel.openControlCenter()
         },
         onLongClick = {
           tapHaptic(long = true)
-          viewModel.pressButton(RemoteButton.Siri, holdMs = 900L)
+          viewModel.pressButton(RemoteButton.Screensaver)
         },
         modifier = Modifier.weight(1f),
       )

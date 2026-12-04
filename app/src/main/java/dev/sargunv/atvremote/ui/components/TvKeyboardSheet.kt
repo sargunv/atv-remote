@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,8 @@ fun TvKeyboardBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
   ) {
+    // ModalBottomSheet already handles IME insets on its dialog window; avoid a second
+    // .imePadding() which causes double-height jumps when multitasking away and back.
     TvKeyboardContent(
       session = session,
       onInsertText = onInsertText,
@@ -104,7 +107,10 @@ fun TvKeyboardBottomSheet(
       onClearText = onClearText,
       onSubmit = onSubmit,
       modifier =
-        Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 20.dp),
+        Modifier.fillMaxWidth()
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 16.dp),
     )
   }
 }
@@ -127,8 +133,24 @@ fun TvKeyboardContent(
   var editTextRef by remember { mutableStateOf<TvAutofillEditText?>(null) }
   var lastSyncedText by remember(session?.sessionUuidHex) { mutableStateOf(session?.text ?: "") }
   var suppressWatcher by remember { mutableStateOf(false) }
+  // Latch secure state across session -> null transition so passwords never flash unmasked on
+  // dismiss.
+  var latchedSecure by remember { mutableStateOf(session?.isSecure == true) }
+  if (session != null) {
+    latchedSecure = session.isSecure
+  }
 
-  val isSecure = session?.isSecure == true
+  DisposableEffect(Unit) {
+    onDispose {
+      editTextRef?.let { et ->
+        suppressWatcher = true
+        et.setText("")
+        suppressWatcher = false
+      }
+    }
+  }
+
+  val isSecure = if (session != null) session.isSecure else latchedSecure
   val fieldLabel =
     when {
       !session?.prompt.isNullOrBlank() -> session.prompt
@@ -278,24 +300,35 @@ fun TvKeyboardContent(
               view.setAutofillHints(View.AUTOFILL_HINT_USERNAME)
             }
 
-            val desiredInputType = mapInputType(session, passwordVisible)
-            if (view.inputType != desiredInputType) {
-              val sel = view.selectionEnd
-              view.inputType = desiredInputType
-              if (sel in 0..view.text.length) view.setSelection(sel)
-            }
-
-            view.imeOptions =
-              mapImeAction(session?.returnKeyType) or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-
-            // Sync remote updates from Apple TV without fighting the user's cursor.
+            // Clear immediately when tvOS ends the session BEFORE updating inputType so passwords
+            // never flash unmasked on screen.
             val remoteText = session?.text.orEmpty()
-            if (remoteText != lastSyncedText && remoteText != view.text.toString()) {
-              suppressWatcher = true
-              lastSyncedText = remoteText
-              view.setText(remoteText)
-              view.setSelection(remoteText.length)
-              suppressWatcher = false
+            if (session == null) {
+              if (view.text.isNotEmpty()) {
+                suppressWatcher = true
+                lastSyncedText = ""
+                view.setText("")
+                suppressWatcher = false
+              }
+            } else {
+              val desiredInputType = mapInputType(session, passwordVisible)
+              if (view.inputType != desiredInputType) {
+                val sel = view.selectionEnd
+                view.inputType = desiredInputType
+                if (sel in 0..view.text.length) view.setSelection(sel)
+              }
+
+              view.imeOptions =
+                mapImeAction(session.returnKeyType) or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+
+              // Sync remote updates from Apple TV without fighting the user's cursor.
+              if (remoteText != lastSyncedText && remoteText != view.text.toString()) {
+                suppressWatcher = true
+                lastSyncedText = remoteText
+                view.setText(remoteText)
+                view.setSelection(remoteText.length)
+                suppressWatcher = false
+              }
             }
           },
           modifier = Modifier.weight(1f),

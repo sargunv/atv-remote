@@ -61,4 +61,12 @@ class AtvModelsTest {
       )
     assertFalse(session.isCredentialField)
   }
+
+  @Test
+  fun nowPlayingHasContentOnlyWhenActive() {
+    assertFalse(NowPlayingState(state = PlaybackState.Stopped, title = "Old Video").hasContent)
+    assertFalse(NowPlayingState(state = PlaybackState.Idle, title = "Old Video").hasContent)
+    assertTrue(NowPlayingState(state = PlaybackState.Playing, title = "Show").hasContent)
+    assertTrue(NowPlayingState(state = PlaybackState.Paused, title = "Show").hasContent)
+  }
 }

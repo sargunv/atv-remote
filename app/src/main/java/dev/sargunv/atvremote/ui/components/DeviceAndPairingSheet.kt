@@ -1,5 +1,6 @@
 package dev.sargunv.atvremote.ui.components
 
+import android.view.View
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
@@ -41,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.DiscoveredAppleTv
@@ -67,6 +72,7 @@ fun DeviceAndPairingSheet(
   onSelectDevice: (String) -> Unit,
   onRemoveDevice: (String) -> Unit,
   onStartPairing: (DiscoveredAppleTv) -> Unit,
+  onStartNowPlayingPairing: (SavedAppleTv) -> Unit,
   onSubmitCompanionPin: (String) -> Unit,
   onSubmitAirPlayPin: (String) -> Unit,
   onSkipAirPlay: () -> Unit,
@@ -152,14 +158,25 @@ fun DeviceAndPairingSheet(
                 },
                 headlineContent = { Text(device.name) },
                 supportingContent = {
-                  val proto =
-                    if (!device.airplayCredentials.isNullOrBlank()) "Companion + AirPlay"
-                    else "Companion only"
-                  Text("${device.host} · $proto")
+                  val capabilities =
+                    if (!device.airplayCredentials.isNullOrBlank())
+                      "Remote & Keyboard · Now Playing"
+                    else "Remote & Keyboard only"
+                  Text("${device.host} · $capabilities")
                 },
                 trailingContent = {
-                  IconButton(onClick = { onRemoveDevice(device.id) }) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Forget device")
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (device.airplayCredentials.isNullOrBlank()) {
+                      IconButton(onClick = { onStartNowPlayingPairing(device) }) {
+                        Icon(
+                          Icons.Rounded.MusicNote,
+                          contentDescription = "Enable Now Playing",
+                        )
+                      }
+                    }
+                    IconButton(onClick = { onRemoveDevice(device.id) }) {
+                      Icon(Icons.Rounded.DeleteOutline, contentDescription = "Forget device")
+                    }
                   }
                 },
               )
@@ -328,6 +345,22 @@ private fun PairingDialog(
   onDismiss: () -> Unit,
 ) {
   var pin by remember(step) { mutableStateOf("") }
+  val autofillManager = LocalAutofillManager.current
+
+  // Ensure Android Autofill / Proton Pass never offers to save transient 4-digit TV pairing PINs.
+  @Composable
+  fun DisableAutofillInDialog() {
+    val dialogView = LocalView.current
+    DisposableEffect(dialogView) {
+      val prev = dialogView.importantForAutofill
+      dialogView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      autofillManager?.cancel()
+      onDispose {
+        autofillManager?.cancel()
+        dialogView.importantForAutofill = prev
+      }
+    }
+  }
 
   when (step) {
     PairingStep.Idle -> Unit
@@ -350,17 +383,23 @@ private fun PairingDialog(
     }
     is PairingStep.WaitingCompanionPin -> {
       AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Step 1 of 2 · Remote PIN") },
+        onDismissRequest = {
+          autofillManager?.cancel()
+          onDismiss()
+        },
+        title = { Text("Step 1 of 2 · Remote & Keyboard") },
         text = {
+          DisableAutofillInDialog()
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Enter the 4-digit code shown on ${step.target.name}.")
+            Text(
+              "Enter the 4-digit code shown on ${step.target.name} to enable remote control, keyboard, and apps.",
+            )
             OutlinedTextField(
               value = pin,
               onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
-              label = { Text("4-digit PIN") },
+              label = { Text("4-digit code") },
               singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               enabled = !step.busy,
               isError = step.error != null,
               supportingText = step.error?.let { err -> { Text(err) } },
@@ -370,13 +409,25 @@ private fun PairingDialog(
         },
         confirmButton = {
           Button(
-            onClick = { onSubmitCompanionPin(pin) },
+            onClick = {
+              autofillManager?.cancel()
+              onSubmitCompanionPin(pin)
+            },
             enabled = pin.length == 4 && !step.busy,
           ) {
             Text(if (step.busy) "Verifying…" else "Pair")
           }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {
+          TextButton(
+            onClick = {
+              autofillManager?.cancel()
+              onDismiss()
+            },
+          ) {
+            Text("Cancel")
+          }
+        },
       )
     }
     is PairingStep.StartingAirPlay -> {
@@ -389,7 +440,7 @@ private fun PairingDialog(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
           ) {
             CircularProgressIndicator(modifier = Modifier.size(28.dp))
-            Text("Starting AirPlay 2 pairing for artwork & scrubber…")
+            Text("Requesting second PIN for Now Playing artwork & scrubber…")
           }
         },
         confirmButton = {},
@@ -398,19 +449,23 @@ private fun PairingDialog(
     }
     is PairingStep.WaitingAirPlayPin -> {
       AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Step 2 of 2 · AirPlay PIN") },
+        onDismissRequest = {
+          autofillManager?.cancel()
+          onDismiss()
+        },
+        title = { Text("Step 2 of 2 · Now Playing") },
         text = {
+          DisableAutofillInDialog()
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-              "Enter the second 4-digit PIN on ${step.target.name} to enable live Now Playing artwork and scrubbing.",
+              "Enter the second 4-digit code on ${step.target.name} to enable live Now Playing artwork, timeline scrubbing, and lockscreen controls.",
             )
             OutlinedTextField(
               value = pin,
               onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
-              label = { Text("4-digit PIN") },
+              label = { Text("4-digit code") },
               singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               enabled = !step.busy,
               isError = step.error != null,
               supportingText = step.error?.let { err -> { Text(err) } },
@@ -420,14 +475,25 @@ private fun PairingDialog(
         },
         confirmButton = {
           Button(
-            onClick = { onSubmitAirPlayPin(pin) },
+            onClick = {
+              autofillManager?.cancel()
+              onSubmitAirPlayPin(pin)
+            },
             enabled = pin.length == 4 && !step.busy,
           ) {
             Text(if (step.busy) "Verifying…" else "Finish")
           }
         },
         dismissButton = {
-          OutlinedButton(onClick = onSkipAirPlay, enabled = !step.busy) { Text("Skip") }
+          OutlinedButton(
+            onClick = {
+              autofillManager?.cancel()
+              onSkipAirPlay()
+            },
+            enabled = !step.busy,
+          ) {
+            Text("Skip")
+          }
         },
       )
     }

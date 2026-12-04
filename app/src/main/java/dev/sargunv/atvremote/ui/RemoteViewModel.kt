@@ -64,7 +64,6 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   private val pairingStep = MutableStateFlow<PairingStep>(PairingStep.Idle)
   private var activePairingHandle: PairingHandle? = null
   private var lastTextSessionId: String? = null
-  private var keyboardOpenedAutomatically = false
 
   val uiState: StateFlow<RemoteUiState> =
     combine(
@@ -98,14 +97,12 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
         val newId = snapshot.textInput?.sessionUuidHex
         if (newId != null && newId != lastTextSessionId) {
           lastTextSessionId = newId
-          keyboardOpenedAutomatically = true
           sheetState.update { it.copy(keyboard = true) }
         } else if (newId == null && lastTextSessionId != null) {
+          // Always dismiss the phone keyboard when Apple TV finishes/dismisses the text field
+          // (matches iPhone behavior and prevents stale/unmasked input lingering on screen).
           lastTextSessionId = null
-          if (keyboardOpenedAutomatically) {
-            keyboardOpenedAutomatically = false
-            sheetState.update { it.copy(keyboard = false) }
-          }
+          sheetState.update { it.copy(keyboard = false) }
         }
       }
     }
@@ -125,13 +122,11 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun closeAppsSheet() = sheetState.update { it.copy(apps = false) }
 
   fun openKeyboardSheet() {
-    keyboardOpenedAutomatically = false
     sheetState.update { it.copy(keyboard = true) }
     sessionManager.refreshTextInput()
   }
 
   fun closeKeyboardSheet() {
-    keyboardOpenedAutomatically = false
     sheetState.update { it.copy(keyboard = false) }
   }
 
@@ -232,6 +227,31 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
         .onFailure { ex ->
           pairingStep.value =
             PairingStep.Failed(target, ex.message ?: "Could not start Companion pairing")
+        }
+    }
+  }
+
+  fun startNowPlayingPairing(device: SavedAppleTv) {
+    val target =
+      DiscoveredAppleTv(
+        id = device.id,
+        name = device.name,
+        host = device.host,
+        model = device.model,
+        companionPort = device.companionPort,
+        airplayPort = device.airplayPort,
+      )
+    viewModelScope.launch(Dispatchers.IO) {
+      cancelPairingHandle()
+      pairingStep.value = PairingStep.StartingAirPlay(target, device.companionCredentials)
+      runCatching { sessionManager.backend.startAirPlayPairing(target.host, device.airplayPort) }
+        .onSuccess { airplayHandle ->
+          activePairingHandle = airplayHandle
+          pairingStep.value = PairingStep.WaitingAirPlayPin(target, device.companionCredentials)
+        }
+        .onFailure { ex ->
+          pairingStep.value =
+            PairingStep.Failed(target, ex.message ?: "Could not start Now Playing pairing")
         }
     }
   }

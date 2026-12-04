@@ -63,10 +63,14 @@ data class NowPlayingState(
   val playbackRate: Float? = null,
   val artworkBytes: ByteArray? = null,
   val artworkMimeType: String? = null,
+  val supportsAbsoluteVolume: Boolean = false,
+  val volumeLevel: Float? = null,
 ) {
   val hasContent: Boolean
     get() =
-      !title.isNullOrBlank() || state == PlaybackState.Playing || state == PlaybackState.Paused
+      state == PlaybackState.Playing ||
+        state == PlaybackState.Paused ||
+        state == PlaybackState.Seeking
 
   fun interpolatedElapsedSecs(nowMs: Long = System.currentTimeMillis()): Double? {
     val base = elapsedSecs ?: return null
@@ -92,6 +96,8 @@ data class NowPlayingState(
       elapsedTimestampMs == other.elapsedTimestampMs &&
       playbackRate == other.playbackRate &&
       artworkMimeType == other.artworkMimeType &&
+      supportsAbsoluteVolume == other.supportsAbsoluteVolume &&
+      volumeLevel == other.volumeLevel &&
       artworkBytes.contentEquals(other.artworkBytes)
   }
 
@@ -107,6 +113,8 @@ data class NowPlayingState(
     result = 31 * result + (elapsedTimestampMs?.hashCode() ?: 0)
     result = 31 * result + (playbackRate?.hashCode() ?: 0)
     result = 31 * result + (artworkMimeType?.hashCode() ?: 0)
+    result = 31 * result + supportsAbsoluteVolume.hashCode()
+    result = 31 * result + (volumeLevel?.hashCode() ?: 0)
     result = 31 * result + (artworkBytes?.contentHashCode() ?: 0)
     return result
   }
@@ -218,6 +226,8 @@ enum class TouchPhase {
 }
 
 enum class NavigationMode {
-  Touchpad,
-  DPad,
+  /** Unified Clickpad: tap ring/OK + T9-style directional flick swipes. */
+  FlickPad,
+  /** Unified Clickpad: tap ring/OK + continuous tvOS `_hidT` glide swipes. */
+  GlidePad,
 }

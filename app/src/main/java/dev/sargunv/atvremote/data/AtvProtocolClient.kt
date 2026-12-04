@@ -91,6 +91,8 @@ interface AirPlaySession {
 
   suspend fun seekTo(seconds: Double)
 
+  suspend fun setVolume(level: Float)
+
   suspend fun requestArtwork(width: Int = 600, height: Int = 600)
 
   suspend fun close()

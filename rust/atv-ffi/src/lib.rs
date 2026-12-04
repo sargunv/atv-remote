@@ -278,9 +278,15 @@ pub struct FfiNowPlaying {
     pub playback_rate: Option<f32>,
     pub artwork_bytes: Option<Vec<u8>>,
     pub artwork_mime_type: Option<String>,
+    pub supports_absolute_volume: bool,
+    pub volume_level: Option<f32>,
 }
 
-fn build_ffi_now_playing(np: &atv::NowPlaying, art: Option<&atv::Artwork>) -> FfiNowPlaying {
+fn build_ffi_now_playing(
+    np: &atv::NowPlaying,
+    art: Option<&atv::Artwork>,
+    vol: &atv::MrpVolumeState,
+) -> FfiNowPlaying {
     FfiNowPlaying {
         state: np.state.into(),
         title: np.title.clone(),
@@ -296,6 +302,8 @@ fn build_ffi_now_playing(np: &atv::NowPlaying, art: Option<&atv::Artwork>) -> Ff
         artwork_mime_type: art
             .and_then(|a| a.mime_type.clone())
             .or_else(|| np.artwork_mime_type.clone()),
+        supports_absolute_volume: vol.available && vol.capabilities.supports_absolute(),
+        volume_level: vol.volume,
     }
 }
 
@@ -602,6 +610,7 @@ impl FfiCompanionClient {
 struct AirPlayWatches {
     now_playing: watch::Receiver<atv::NowPlaying>,
     artwork: watch::Receiver<Option<atv::Artwork>>,
+    volume: watch::Receiver<atv::MrpVolumeState>,
     emitted_initial: bool,
     last_artwork_request_id: Option<String>,
 }
@@ -624,6 +633,7 @@ pub async fn connect_airplay(
     let watches = AirPlayWatches {
         now_playing: client.now_playing_watch(),
         artwork: client.artwork_watch(),
+        volume: client.volume_watch(),
         emitted_initial: false,
         last_artwork_request_id: None,
     };
@@ -640,6 +650,7 @@ impl FfiAirPlayClient {
         let AirPlayWatches {
             now_playing,
             artwork,
+            volume,
             emitted_initial,
             last_artwork_request_id,
         } = &mut *guard;
@@ -650,6 +661,7 @@ impl FfiAirPlayClient {
             let changed = tokio::select! {
                 res = now_playing.changed() => res.is_ok(),
                 res = artwork.changed() => res.is_ok(),
+                res = volume.changed() => res.is_ok(),
             };
             if !changed {
                 return None;
@@ -658,6 +670,7 @@ impl FfiAirPlayClient {
 
         let np = now_playing.borrow_and_update().clone();
         let mut art = artwork.borrow_and_update().clone();
+        let vol = volume.borrow_and_update().clone();
 
         // Automatically fetch cover art once per track if tvOS marked artwork available.
         let track_key = np.artwork_id.clone().or_else(|| np.title.clone());
@@ -668,7 +681,12 @@ impl FfiAirPlayClient {
             }
         }
 
-        Some(build_ffi_now_playing(&np, art.as_ref()))
+        Some(build_ffi_now_playing(&np, art.as_ref(), &vol))
+    }
+
+    pub async fn set_volume(&self, level: f32) -> Result<(), AtvError> {
+        self.client.set_volume(level).await?;
+        Ok(())
     }
 
     pub async fn play(&self) -> Result<(), AtvError> {

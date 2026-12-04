@@ -23,7 +23,7 @@ import kotlinx.serialization.json.Json
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "atv_remote")
 
 data class UserSettings(
-  val navigationMode: NavigationMode = NavigationMode.Touchpad,
+  val navigationMode: NavigationMode = NavigationMode.FlickPad,
   val hapticsEnabled: Boolean = true,
   val backgroundServiceEnabled: Boolean = true,
   val activeDeviceId: String? = null,
@@ -50,10 +50,14 @@ class DeviceStore(private val context: Context) {
     context.dataStore.data.map { prefs ->
       UserSettings(
         navigationMode =
-          runCatching {
-              NavigationMode.valueOf(prefs[KEY_NAV_MODE] ?: NavigationMode.Touchpad.name)
-            }
-            .getOrDefault(NavigationMode.Touchpad),
+          when (prefs[KEY_NAV_MODE]) {
+            NavigationMode.GlidePad.name -> NavigationMode.GlidePad
+            NavigationMode.FlickPad.name,
+            "DPad",
+            "Touchpad",
+            null -> NavigationMode.FlickPad
+            else -> NavigationMode.FlickPad
+          },
         hapticsEnabled = prefs[KEY_HAPTICS] ?: true,
         backgroundServiceEnabled = prefs[KEY_BG_SERVICE] ?: true,
         activeDeviceId = prefs[KEY_ACTIVE_DEVICE_ID],
