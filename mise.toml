@@ -1,0 +1,46 @@
+[settings]
+experimental = true
+pin = true
+lockfile = true
+lockfile_mode = "merge"
+lockfile_platforms = [
+  "linux-x64",
+  "linux-arm64",
+  "macos-arm64",
+  "windows-x64",
+  "windows-arm64",
+]
+
+[tools]
+"aqua:dprint/dprint" = "0.66.1"
+"aqua:jdx/hk" = "2.15.0"
+"aqua:jdx/jactionlint" = "2.7.0"
+"core:java" = "zulu-21.54.201.0"
+"core:rust" = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy" }
+
+[tasks.check]
+run = "hk check --all"
+
+[tasks.fix]
+run = "hk fix --all"
+
+[tasks.rust-android]
+description = "Build Rust UniFFI shared libraries for Android and generate Kotlin bindings"
+run = "bash scripts/build-rust-android.sh"
+
+[tasks.assemble]
+description = "Build debug APK (including Rust native libs)"
+depends = ["rust-android"]
+run = "./gradlew :app:assembleDebug"
+
+[tasks.install]
+description = "Build and install debug APK onto connected Android device"
+depends = ["rust-android"]
+run = "./gradlew :app:installDebug"
+
+[tasks.test]
+description = "Run Rust and Android JVM unit tests"
+run = "cargo test --manifest-path rust/Cargo.toml && ./gradlew testDebugUnitTest"
+
+[hooks]
+postinstall = ["hk install --mise"]

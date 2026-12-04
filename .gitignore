@@ -1,0 +1,26 @@
+# Gradle & Android
+.gradle/
+build/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+.idea/
+*.iml
+captures/
+.cxx/
+
+# Generated UniFFI Kotlin bindings & compiled native libs
+app/src/main/jniLibs/
+app/src/main/java/uniffi/
+
+# Rust
+rust/target/
+
+# OS & local secrets
+.DS_Store
+*.env
+.env.*
+mise.local.toml

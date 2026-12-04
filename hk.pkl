@@ -1,0 +1,14 @@
+amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Builtins.pkl"
+
+steps {
+  ["dprint"] = (Builtins.dprint) {
+    batch = true
+  }
+  ["jactionlint"] = Builtins.jactionlint
+  ["cargo-clippy"] {
+    glob = List("rust/**/*.rs", "rust/**/Cargo.toml")
+    check = "cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings"
+    fix = "cargo clippy --manifest-path rust/Cargo.toml --fix --allow-dirty --allow-staged"
+  }
+}
