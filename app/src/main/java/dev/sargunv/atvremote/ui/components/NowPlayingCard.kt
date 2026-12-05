@@ -42,6 +42,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -284,8 +285,10 @@ fun NowPlayingDetailContent(
       val shownElapsed = if (isDragging) dragProgress * duration else liveElapsed
 
       Column(modifier = Modifier.fillMaxWidth()) {
+        val progressState = rememberSliderState()
+        progressState.value = shownProgress
         Slider(
-          value = shownProgress,
+          state = progressState,
           onValueChange = {
             isDragging = true
             dragProgress = it
@@ -365,8 +368,10 @@ fun NowPlayingDetailContent(
           contentDescription = "Volume",
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val volumeState = rememberSliderState()
+        volumeState.value = volumeLevel
         Slider(
-          value = volumeLevel,
+          state = volumeState,
           onValueChange = onSetVolume,
           modifier = Modifier.weight(1f),
         )

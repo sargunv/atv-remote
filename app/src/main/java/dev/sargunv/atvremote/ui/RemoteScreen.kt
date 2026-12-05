@@ -61,6 +61,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -642,8 +643,10 @@ private fun RemotePrimaryPane(
           color = MaterialTheme.colorScheme.surfaceContainerHigh,
           modifier = Modifier.weight(1.7f).height(56.dp),
         ) {
+          val volumeState = rememberSliderState()
+          volumeState.value = sliderVolume
           Slider(
-            value = sliderVolume,
+            state = volumeState,
             onValueChange = onSetVolume,
             enabled = connected,
             modifier = Modifier.padding(horizontal = 12.dp),

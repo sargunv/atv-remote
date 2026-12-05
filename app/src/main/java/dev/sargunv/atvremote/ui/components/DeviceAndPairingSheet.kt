@@ -146,7 +146,6 @@ fun DeviceAndPairingSheet(
                       else MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 },
-                headlineContent = { Text(device.name) },
                 supportingContent = {
                   val capabilities =
                     if (!device.airplayCredentials.isNullOrBlank())
@@ -169,7 +168,9 @@ fun DeviceAndPairingSheet(
                     }
                   }
                 },
-              )
+              ) {
+                Text(device.name)
+              }
             }
           }
           item(key = "paired_spacer") { Spacer(Modifier.height(8.dp)) }
@@ -209,7 +210,6 @@ fun DeviceAndPairingSheet(
               ListItem(
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 leadingContent = { Icon(Icons.Rounded.Tv, contentDescription = null) },
-                headlineContent = { Text(disc.name) },
                 supportingContent = {
                   Text(listOfNotNull(disc.host, disc.model).joinToString(" · "))
                 },
@@ -227,7 +227,9 @@ fun DeviceAndPairingSheet(
                     Text("Pair")
                   }
                 },
-              )
+              ) {
+                Text(disc.name)
+              }
             }
           }
         }
