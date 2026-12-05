@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.sargunv.atvremote.data.ActiveSessionSnapshot
 import dev.sargunv.atvremote.data.AtvSessionManager
+import dev.sargunv.atvremote.data.ConnectionState
 import dev.sargunv.atvremote.data.DiscoveredAppleTv
 import dev.sargunv.atvremote.data.PairingHandle
 import dev.sargunv.atvremote.data.RemoteButton
@@ -218,6 +219,13 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun seekTo(seconds: Double) = sessionManager.seekTo(seconds)
 
   fun volumeUp() = sessionManager.volumeUp()
+
+  /** Send a hardware volume key to the Apple TV. Returns false when not connected. */
+  fun onVolumeKey(up: Boolean): Boolean {
+    if (uiState.value.session.connectionState != ConnectionState.Connected) return false
+    if (up) volumeUp() else volumeDown()
+    return true
+  }
 
   fun volumeDown() = sessionManager.volumeDown()
 

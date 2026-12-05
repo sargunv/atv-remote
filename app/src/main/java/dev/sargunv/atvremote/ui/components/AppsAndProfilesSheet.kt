@@ -193,6 +193,7 @@ fun AppsAndProfilesSheet(
       }
     },
   ) {
+    ForwardVolumeKeysToTv()
     // Consistent generous height across both tabs so switching Apps <-> Up Next never jumps the
     // sheet height and the list/grid gets full vertical breathing room.
     Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {

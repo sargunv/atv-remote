@@ -76,21 +76,18 @@ class MainActivity : ComponentActivity() {
     super.onStop()
   }
 
-  /** Hardware volume rocker controls Apple TV volume directly while the remote is open. */
+  /**
+   * Hardware volume rocker controls Apple TV volume directly while the remote is open. Sheets are
+   * separate windows and forward these keys themselves (see `ForwardVolumeKeysToTv`).
+   */
   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-    if (viewModel.uiState.value.session.connectionState == ConnectionState.Connected) {
+    val up =
       when (keyCode) {
-        KeyEvent.KEYCODE_VOLUME_UP -> {
-          viewModel.volumeUp()
-          return true
-        }
-        KeyEvent.KEYCODE_VOLUME_DOWN -> {
-          viewModel.volumeDown()
-          return true
-        }
+        KeyEvent.KEYCODE_VOLUME_UP -> true
+        KeyEvent.KEYCODE_VOLUME_DOWN -> false
+        else -> return super.onKeyDown(keyCode, event)
       }
-    }
-    return super.onKeyDown(keyCode, event)
+    return viewModel.onVolumeKey(up) || super.onKeyDown(keyCode, event)
   }
 
   private fun requestNotificationPermission() {

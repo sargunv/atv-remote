@@ -182,6 +182,7 @@ fun NowPlayingDetailSheet(
     modifier = Modifier.statusBarsPadding(),
     contentWindowInsets = { WindowInsets.navigationBars },
   ) {
+    ForwardVolumeKeysToTv()
     NowPlayingDetailContent(
       nowPlaying = nowPlaying,
       volumeLevel = volumeLevel,

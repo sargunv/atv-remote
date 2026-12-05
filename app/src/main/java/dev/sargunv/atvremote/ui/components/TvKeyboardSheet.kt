@@ -140,6 +140,7 @@ fun TvKeyboardBottomSheet(
       }
     },
   ) {
+    ForwardVolumeKeysToTv()
     // ModalBottomSheet applies navigationBars + focus-gated IME insets via contentWindowInsets.
     TvKeyboardContent(
       session = session,

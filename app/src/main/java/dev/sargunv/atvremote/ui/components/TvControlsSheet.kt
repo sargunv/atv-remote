@@ -68,6 +68,7 @@ fun TvControlsSheet(
     modifier = Modifier.statusBarsPadding(),
     contentWindowInsets = { WindowInsets.navigationBars },
   ) {
+    ForwardVolumeKeysToTv()
     Column(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),

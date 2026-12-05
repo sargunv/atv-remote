@@ -1,11 +1,15 @@
 package dev.sargunv.atvremote.ui.components
 
 import android.graphics.BitmapFactory
+import android.view.KeyEvent
+import android.view.View
+import android.view.Window
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -14,8 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import dev.sargunv.atvremote.data.NowPlayingState
 import dev.sargunv.atvremote.data.PlaybackState
 import kotlinx.coroutines.Dispatchers
@@ -77,4 +84,49 @@ internal fun rememberAnimatedDismiss(sheetState: SheetState, onDismiss: () -> Un
         }
     }
   }
+}
+
+/** Handles a hardware volume key press (`up` or down), returning whether it was used. */
+internal val LocalVolumeKeyHandler =
+  staticCompositionLocalOf<(up: Boolean) -> Boolean> { { false } }
+
+/**
+ * Sends hardware volume keys to [LocalVolumeKeyHandler] while the dialog window this is composed in
+ * (such as a modal sheet) is shown. Each sheet is its own window, so the activity never sees these
+ * keys and the phone's own volume would change instead.
+ */
+@Composable
+internal fun ForwardVolumeKeysToTv() {
+  val view = LocalView.current
+  val handler by rememberUpdatedState(LocalVolumeKeyHandler.current)
+  DisposableEffect(view) {
+    val window = view.dialogWindow() ?: return@DisposableEffect onDispose {}
+    val original = window.callback
+    window.callback =
+      object : Window.Callback by original {
+        private var consumedDown = false
+
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+          val up =
+            when (event.keyCode) {
+              KeyEvent.KEYCODE_VOLUME_UP -> true
+              KeyEvent.KEYCODE_VOLUME_DOWN -> false
+              else -> return original.dispatchKeyEvent(event)
+            }
+          // Consume the release too when the press went to the TV, so the system doesn't act on it.
+          if (event.action == KeyEvent.ACTION_DOWN) consumedDown = handler(up)
+          return consumedDown || original.dispatchKeyEvent(event)
+        }
+      }
+    onDispose { if (window.callback !== original) window.callback = original }
+  }
+}
+
+private fun View.dialogWindow(): Window? {
+  var current: Any? = this
+  while (current is View) {
+    if (current is DialogWindowProvider) return current.window
+    current = current.parent
+  }
+  return null
 }

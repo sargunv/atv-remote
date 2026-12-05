@@ -62,6 +62,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +90,7 @@ import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.TouchPhase
 import dev.sargunv.atvremote.ui.components.AppsAndProfilesSheet
 import dev.sargunv.atvremote.ui.components.DeviceAndPairingSheet
+import dev.sargunv.atvremote.ui.components.LocalVolumeKeyHandler
 import dev.sargunv.atvremote.ui.components.NavigationPad
 import dev.sargunv.atvremote.ui.components.NowPlayingCompactCard
 import dev.sargunv.atvremote.ui.components.NowPlayingDetailContent
@@ -102,8 +104,11 @@ import kotlinx.coroutines.delay
 fun RemoteScreen(viewModel: RemoteViewModel) {
   // Measure the whole screen so the first frame after a fold or rotation already picks the right
   // layout. 712dp is the 680dp two-pane threshold plus the content's 16dp side gutters.
-  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    RemoteScreenContent(viewModel = viewModel, isWideLayout = maxWidth >= 712.dp)
+  // Sheets are separate windows, so they forward hardware volume keys through this.
+  CompositionLocalProvider(LocalVolumeKeyHandler provides viewModel::onVolumeKey) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+      RemoteScreenContent(viewModel = viewModel, isWideLayout = maxWidth >= 712.dp)
+    }
   }
 }
 

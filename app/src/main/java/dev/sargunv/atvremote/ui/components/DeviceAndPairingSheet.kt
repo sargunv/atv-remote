@@ -87,6 +87,7 @@ fun DeviceAndPairingSheet(
     modifier = Modifier.statusBarsPadding(),
     contentWindowInsets = { WindowInsets.navigationBars },
   ) {
+    ForwardVolumeKeysToTv()
     val unpaired = discoveredDevices.filter { disc ->
       savedDevices.none {
         it.id.equals(disc.id, ignoreCase = true) || it.host == disc.host
