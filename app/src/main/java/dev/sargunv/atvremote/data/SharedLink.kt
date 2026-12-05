@@ -1,7 +1,7 @@
 package dev.sargunv.atvremote.data
 
 private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
-private const val TRAILING_PUNCTUATION = ".,;:!?)]}>'\"”’»"
+private const val TRAILING_PUNCTUATION = ".,;:!?}>'\"”’»"
 
 /**
  * Pull the first web link out of text shared via `ACTION_SEND`. Apps often wrap the link in prose
@@ -9,6 +9,17 @@ private const val TRAILING_PUNCTUATION = ".,;:!?)]}>'\"”’»"
  */
 fun extractSharedUrl(text: CharSequence?): String? {
   if (text.isNullOrBlank()) return null
-  val match = URL_REGEX.find(text) ?: return null
-  return match.value.trimEnd { it in TRAILING_PUNCTUATION }.takeIf { it.contains("://") }
+  var url = URL_REGEX.find(text)?.value ?: return null
+  while (url.isNotEmpty()) {
+    val strip =
+      when (val last = url.last()) {
+        // Keep balanced brackets, as in https://en.wikipedia.org/wiki/Alien_(film).
+        ')' -> url.count { it == '(' } < url.count { it == ')' }
+        ']' -> url.count { it == '[' } < url.count { it == ']' }
+        else -> last in TRAILING_PUNCTUATION
+      }
+    if (!strip) break
+    url = url.dropLast(1)
+  }
+  return url.takeIf { it.substringAfter("://").firstOrNull()?.isLetterOrDigit() == true }
 }

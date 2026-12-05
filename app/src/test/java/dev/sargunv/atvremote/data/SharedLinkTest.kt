@@ -27,6 +27,19 @@ class SharedLinkTest {
   }
 
   @Test
+  fun keepsBalancedParentheses() {
+    assertEquals(
+      "https://en.wikipedia.org/wiki/Alien_(film)",
+      extractSharedUrl("https://en.wikipedia.org/wiki/Alien_(film)"),
+    )
+  }
+
+  @Test
+  fun rejectsUrlWithoutHost() {
+    assertNull(extractSharedUrl("https://."))
+  }
+
+  @Test
   fun returnsFirstOfMultipleUrls() {
     assertEquals("http://a.example/1", extractSharedUrl("http://a.example/1 https://b.example/2"))
   }

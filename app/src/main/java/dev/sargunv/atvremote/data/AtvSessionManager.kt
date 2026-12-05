@@ -72,6 +72,8 @@ class AtvSessionManager(
   val state: StateFlow<ActiveSessionSnapshot> = _state.asStateFlow()
 
   private var companion: CompanionSession? = null
+  /** Saved device ID that [companion] is connected to. */
+  private var companionDeviceId: String? = null
   private var airplay: AirPlaySession? = null
   private var connectJob: Job? = null
   private var companionEventsJob: Job? = null
@@ -164,7 +166,11 @@ class AtvSessionManager(
                 live?.companionPort != null &&
                 live.companionPort != selected.companionPort)
 
-          if (shouldConnect && currentConn != ConnectionState.Connecting) {
+          // A different device supersedes an in-flight connection; the same one doesn't restart it.
+          if (
+            shouldConnect &&
+              (currentConn != ConnectionState.Connecting || lastConnectedId != resolved.id)
+          ) {
             lastConnectedId = resolved.id
             connectTo(resolved)
           }
@@ -229,6 +235,7 @@ class AtvSessionManager(
             clientName = clientName,
           )
         companion = comp
+        companionDeviceId = device.id
 
         val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
         val initialText = runCatching { comp.currentTextInput() }.getOrNull()
@@ -395,6 +402,7 @@ class AtvSessionManager(
       airplay?.close()
     } catch (_: Exception) {}
     companion = null
+    companionDeviceId = null
     airplay = null
   }
 
@@ -791,13 +799,15 @@ class AtvSessionManager(
         state.first {
           it.activeDevice?.id == deviceId &&
             it.connectionState == ConnectionState.Connected &&
-            companion != null
+            companionDeviceId == deviceId
         }
       }
         ?: throw IllegalStateException(
           _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
         )
-    val comp = companion ?: throw IllegalStateException("Apple TV disconnected")
+    val comp =
+      companion?.takeIf { companionDeviceId == deviceId }
+        ?: throw IllegalStateException("Apple TV disconnected")
     comp.launchApp(url)
     return ready.activeDevice?.name ?: "Apple TV"
   }
