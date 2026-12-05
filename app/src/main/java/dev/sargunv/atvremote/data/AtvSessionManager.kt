@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -774,6 +775,33 @@ class AtvSessionManager(
     fireAndForget { comp.launchApp(bundleIdOrUrl) }
   }
 
+  /**
+   * Make [deviceId] the active Apple TV, wait for its Companion session, and ask tvOS to open [url]
+   * in the matching app. Returns the device name. Throws when the device can't be reached in time
+   * or tvOS rejects the request.
+   */
+  suspend fun openUrl(deviceId: String, url: String): String {
+    deviceStore.setActiveDeviceId(deviceId)
+    val current = _state.value
+    if (current.activeDevice?.id == deviceId && current.connectionState == ConnectionState.Error) {
+      reconnect()
+    }
+    val ready =
+      withTimeoutOrNull(OPEN_URL_CONNECT_TIMEOUT_MS) {
+        state.first {
+          it.activeDevice?.id == deviceId &&
+            it.connectionState == ConnectionState.Connected &&
+            companion != null
+        }
+      }
+        ?: throw IllegalStateException(
+          _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
+        )
+    val comp = companion ?: throw IllegalStateException("Apple TV disconnected")
+    comp.launchApp(url)
+    return ready.activeDevice?.name ?: "Apple TV"
+  }
+
   fun switchAccount(accountId: String) {
     val comp = companion ?: return
     fireAndForget { comp.switchAccount(accountId) }
@@ -838,6 +866,7 @@ class AtvSessionManager(
   companion object {
     private const val TAG = "AtvSessionManager"
     private const val SIRI_RELEASE_TAIL_MS = 350L
+    private const val OPEN_URL_CONNECT_TIMEOUT_MS = 15_000L
   }
 }
 
