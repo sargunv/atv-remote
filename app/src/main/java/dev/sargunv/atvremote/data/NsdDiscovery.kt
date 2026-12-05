@@ -17,7 +17,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * `_airplay._tcp` services. Merges both records per device so ephemeral Companion ports are always
  * fresh even after tvOS reboots.
  */
-class NsdDiscovery(context: Context) {
+/** Live Apple TVs on the local network. */
+interface AppleTvDiscovery {
+  val devices: StateFlow<List<DiscoveredAppleTv>>
+
+  fun start()
+
+  fun stop()
+}
+
+class NsdDiscovery(context: Context) : AppleTvDiscovery {
   private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
   private val executor = Executors.newSingleThreadExecutor()
 
@@ -26,13 +35,13 @@ class NsdDiscovery(context: Context) {
   private val activeCallbacks = ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
 
   private val _devices = MutableStateFlow<List<DiscoveredAppleTv>>(emptyList())
-  val devices: StateFlow<List<DiscoveredAppleTv>> = _devices.asStateFlow()
+  override val devices: StateFlow<List<DiscoveredAppleTv>> = _devices.asStateFlow()
 
   private var companionListener: NsdManager.DiscoveryListener? = null
   private var airplayListener: NsdManager.DiscoveryListener? = null
   private var isScanning = false
 
-  fun start() {
+  override fun start() {
     if (isScanning) return
     isScanning = true
     companionListener = createDiscoveryListener(SERVICE_COMPANION, companionRecords)
@@ -47,7 +56,7 @@ class NsdDiscovery(context: Context) {
       .onFailure { Log.w(TAG, "Failed to start AirPlay discovery", it) }
   }
 
-  fun stop() {
+  override fun stop() {
     if (!isScanning) return
     isScanning = false
     companionListener?.let {

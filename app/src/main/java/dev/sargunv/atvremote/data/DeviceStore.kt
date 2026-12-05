@@ -29,14 +29,39 @@ data class UserSettings(
   val activeDeviceId: String? = null,
 )
 
+/** Paired Apple TVs and UI preferences. */
+interface DeviceStore {
+  val savedDevices: Flow<List<SavedAppleTv>>
+  val settings: Flow<UserSettings>
+
+  /** Save [device], replacing any saved device with the same ID, and make it active. */
+  suspend fun saveDevice(device: SavedAppleTv)
+
+  /**
+   * Update a saved device in place without changing the active selection. A no-op when the device
+   * has since been removed.
+   */
+  suspend fun updateDevice(deviceId: String, transform: (SavedAppleTv) -> SavedAppleTv)
+
+  suspend fun removeDevice(deviceId: String)
+
+  suspend fun setActiveDeviceId(deviceId: String)
+
+  suspend fun setHapticsEnabled(enabled: Boolean)
+
+  suspend fun setBackgroundServiceEnabled(enabled: Boolean)
+
+  suspend fun setInterceptSystemBack(enabled: Boolean)
+}
+
 /**
  * Persists paired Apple TVs with Android Keystore AES-256-GCM encryption for HAP credentials,
  * alongside lightweight UI preferences in DataStore.
  */
-class DeviceStore(private val context: Context) {
+class EncryptedDeviceStore(private val context: Context) : DeviceStore {
   private val json = Json { ignoreUnknownKeys = true }
 
-  val savedDevices: Flow<List<SavedAppleTv>> =
+  override val savedDevices: Flow<List<SavedAppleTv>> =
     context.dataStore.data.map { prefs ->
       val encrypted = prefs[KEY_DEVICES_ENC] ?: return@map emptyList()
       runCatching {
@@ -46,7 +71,7 @@ class DeviceStore(private val context: Context) {
         .getOrDefault(emptyList())
     }
 
-  val settings: Flow<UserSettings> =
+  override val settings: Flow<UserSettings> =
     context.dataStore.data.map { prefs ->
       UserSettings(
         hapticsEnabled = prefs[KEY_HAPTICS] ?: true,
@@ -56,7 +81,7 @@ class DeviceStore(private val context: Context) {
       )
     }
 
-  suspend fun saveDevice(device: SavedAppleTv) {
+  override suspend fun saveDevice(device: SavedAppleTv) {
     context.dataStore.edit { prefs ->
       val current =
         prefs[KEY_DEVICES_ENC]?.let {
@@ -69,11 +94,7 @@ class DeviceStore(private val context: Context) {
     }
   }
 
-  /**
-   * Update a saved device in place without changing the active selection. A no-op when the device
-   * has since been removed.
-   */
-  suspend fun updateDevice(deviceId: String, transform: (SavedAppleTv) -> SavedAppleTv) {
+  override suspend fun updateDevice(deviceId: String, transform: (SavedAppleTv) -> SavedAppleTv) {
     context.dataStore.edit { prefs ->
       val current =
         prefs[KEY_DEVICES_ENC]?.let {
@@ -86,7 +107,7 @@ class DeviceStore(private val context: Context) {
     }
   }
 
-  suspend fun removeDevice(deviceId: String) {
+  override suspend fun removeDevice(deviceId: String) {
     context.dataStore.edit { prefs ->
       val current =
         prefs[KEY_DEVICES_ENC]?.let {
@@ -106,19 +127,19 @@ class DeviceStore(private val context: Context) {
     }
   }
 
-  suspend fun setActiveDeviceId(deviceId: String) {
+  override suspend fun setActiveDeviceId(deviceId: String) {
     context.dataStore.edit { it[KEY_ACTIVE_DEVICE_ID] = deviceId }
   }
 
-  suspend fun setHapticsEnabled(enabled: Boolean) {
+  override suspend fun setHapticsEnabled(enabled: Boolean) {
     context.dataStore.edit { it[KEY_HAPTICS] = enabled }
   }
 
-  suspend fun setBackgroundServiceEnabled(enabled: Boolean) {
+  override suspend fun setBackgroundServiceEnabled(enabled: Boolean) {
     context.dataStore.edit { it[KEY_BG_SERVICE] = enabled }
   }
 
-  suspend fun setInterceptSystemBack(enabled: Boolean) {
+  override suspend fun setInterceptSystemBack(enabled: Boolean) {
     context.dataStore.edit { it[KEY_INTERCEPT_BACK] = enabled }
   }
 

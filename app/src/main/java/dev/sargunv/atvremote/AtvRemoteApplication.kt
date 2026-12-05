@@ -3,7 +3,7 @@ package dev.sargunv.atvremote
 import android.app.Application
 import dev.sargunv.atvremote.data.AppIconRepository
 import dev.sargunv.atvremote.data.AtvSessionManager
-import dev.sargunv.atvremote.data.DeviceStore
+import dev.sargunv.atvremote.data.EncryptedDeviceStore
 import dev.sargunv.atvremote.data.NsdDiscovery
 import dev.sargunv.atvremote.data.UniFFiAtvProtocolBackend
 
@@ -15,7 +15,7 @@ class AtvRemoteApplication : Application() {
     super.onCreate()
     sessionManager =
       AtvSessionManager(
-        deviceStore = DeviceStore(this),
+        deviceStore = EncryptedDeviceStore(this),
         discovery = NsdDiscovery(this),
         backend = UniFFiAtvProtocolBackend(),
         appIconRepository = AppIconRepository(this),

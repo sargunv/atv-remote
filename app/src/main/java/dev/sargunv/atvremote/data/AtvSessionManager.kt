@@ -64,11 +64,11 @@ private data class TouchPacket(
  */
 class AtvSessionManager(
   val deviceStore: DeviceStore,
-  val discovery: NsdDiscovery,
+  val discovery: AppleTvDiscovery,
   val backend: AtvProtocolBackend,
   val appIconRepository: AppIconRepository? = null,
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   private val _state = MutableStateFlow(ActiveSessionSnapshot())
   val state: StateFlow<ActiveSessionSnapshot> = _state.asStateFlow()
