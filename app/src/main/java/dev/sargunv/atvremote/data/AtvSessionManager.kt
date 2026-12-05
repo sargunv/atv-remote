@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,8 +73,8 @@ class AtvSessionManager(
   val state: StateFlow<ActiveSessionSnapshot> = _state.asStateFlow()
 
   private var companion: CompanionSession? = null
-  /** Saved device ID that [companion] is connected to. */
-  private var companionDeviceId: String? = null
+  /** [companion] paired with the saved device ID it's connected to, read and written as one. */
+  @Volatile private var companionOwner: Pair<String, CompanionSession>? = null
   private var airplay: AirPlaySession? = null
   private var connectJob: Job? = null
   private var companionEventsJob: Job? = null
@@ -188,8 +189,10 @@ class AtvSessionManager(
   }
 
   private fun connectTo(device: SavedAppleTv) {
-    connectJob?.cancel()
+    val previous = connectJob
     connectJob = scope.launch {
+      // Let a superseded attempt finish unwinding so it can't clear this attempt's session.
+      previous?.cancelAndJoin()
       disconnectInternal()
       _state.update {
         it.copy(
@@ -235,7 +238,7 @@ class AtvSessionManager(
             clientName = clientName,
           )
         companion = comp
-        companionDeviceId = device.id
+        companionOwner = device.id to comp
 
         val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
         val initialText = runCatching { comp.currentTextInput() }.getOrNull()
@@ -402,7 +405,7 @@ class AtvSessionManager(
       airplay?.close()
     } catch (_: Exception) {}
     companion = null
-    companionDeviceId = null
+    companionOwner = null
     airplay = null
   }
 
@@ -799,14 +802,14 @@ class AtvSessionManager(
         state.first {
           it.activeDevice?.id == deviceId &&
             it.connectionState == ConnectionState.Connected &&
-            companionDeviceId == deviceId
+            companionOwner?.first == deviceId
         }
       }
         ?: throw IllegalStateException(
           _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
         )
     val comp =
-      companion?.takeIf { companionDeviceId == deviceId }
+      companionOwner?.takeIf { it.first == deviceId }?.second
         ?: throw IllegalStateException("Apple TV disconnected")
     comp.launchApp(url)
     return ready.activeDevice?.name ?: "Apple TV"
