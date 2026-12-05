@@ -7,22 +7,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
@@ -30,7 +30,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -54,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,17 +79,6 @@ fun DeviceAndPairingSheet(
   onSubmitAirPlayPin: (String) -> Unit,
   onSkipAirPlay: () -> Unit,
   onCancelPairing: () -> Unit,
-  onImportCredentials:
-    (
-      name: String,
-      host: String,
-      companionPort: Int?,
-      airplayPort: Int,
-      companionCreds: String,
-      airplayCreds: String?,
-      deviceId: String?,
-      model: String?,
-    ) -> Unit,
   onReconnect: () -> Unit,
 ) {
   val sheetState =
@@ -107,10 +96,13 @@ fun DeviceAndPairingSheet(
         }
       }
   }
-  var importTarget by remember { mutableStateOf<DiscoveredAppleTv?>(null) }
-  var showManualImport by remember { mutableStateOf(false) }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    modifier = Modifier.statusBarsPadding(),
+    contentWindowInsets = { WindowInsets.navigationBars },
+  ) {
     val unpaired = discoveredDevices.filter { disc ->
       savedDevices.none {
         it.id.equals(disc.id, ignoreCase = true) || it.host == disc.host
@@ -127,15 +119,8 @@ fun DeviceAndPairingSheet(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text("Apple TVs", style = MaterialTheme.typography.titleLarge)
-        Row {
-          IconButton(onClick = onReconnect) {
-            Icon(Icons.Rounded.Refresh, contentDescription = "Reconnect")
-          }
-          FilledTonalButton(onClick = { showManualImport = true }) {
-            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Import")
-          }
+        IconButton(onClick = onReconnect) {
+          Icon(Icons.Rounded.Refresh, contentDescription = "Reconnect")
         }
       }
 
@@ -166,10 +151,7 @@ fun DeviceAndPairingSheet(
                 },
             ) {
               ListItem(
-                colors =
-                  ListItemDefaults.colors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                  ),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 leadingContent = {
                   Icon(
                     imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.Tv,
@@ -240,34 +222,24 @@ fun DeviceAndPairingSheet(
               modifier = Modifier.fillMaxWidth(),
             ) {
               ListItem(
-                colors =
-                  ListItemDefaults.colors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                  ),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 leadingContent = { Icon(Icons.Rounded.Tv, contentDescription = null) },
                 headlineContent = { Text(disc.name) },
                 supportingContent = {
-                  Text(
-                    listOfNotNull(disc.host, disc.model).joinToString(" · "),
-                  )
+                  Text(listOfNotNull(disc.host, disc.model).joinToString(" · "))
                 },
                 trailingContent = {
-                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    IconButton(onClick = { importTarget = disc }) {
-                      Icon(Icons.Rounded.Key, contentDescription = "Import credentials")
-                    }
-                    Button(
-                      onClick = { onStartPairing(disc) },
-                      enabled = disc.companionPort != null && disc.isPairable,
-                    ) {
-                      Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                      )
-                      Spacer(Modifier.width(4.dp))
-                      Text("Pair")
-                    }
+                  Button(
+                    onClick = { onStartPairing(disc) },
+                    enabled = disc.companionPort != null && disc.isPairable,
+                  ) {
+                    Icon(
+                      Icons.Rounded.Add,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Pair")
                   }
                 },
               )
@@ -285,30 +257,6 @@ fun DeviceAndPairingSheet(
       onSubmitAirPlayPin = onSubmitAirPlayPin,
       onSkipAirPlay = onSkipAirPlay,
       onDismiss = onCancelPairing,
-    )
-  }
-
-  if (showManualImport || importTarget != null) {
-    ImportCredentialsDialog(
-      discovered = importTarget,
-      onDismiss = {
-        importTarget = null
-        showManualImport = false
-      },
-      onImport = { name, host, compPort, airPort, compCreds, airCreds ->
-        onImportCredentials(
-          name,
-          host,
-          compPort,
-          airPort,
-          compCreds,
-          airCreds,
-          importTarget?.id,
-          importTarget?.model,
-        )
-        importTarget = null
-        showManualImport = false
-      },
     )
   }
 }
@@ -483,97 +431,4 @@ private fun PairingDialog(
       )
     }
   }
-}
-
-@Composable
-private fun ImportCredentialsDialog(
-  discovered: DiscoveredAppleTv?,
-  onDismiss: () -> Unit,
-  onImport:
-    (
-      name: String,
-      host: String,
-      companionPort: Int?,
-      airplayPort: Int,
-      companionCreds: String,
-      airplayCreds: String?,
-    ) -> Unit,
-) {
-  var name by remember { mutableStateOf(discovered?.name ?: "Apple TV") }
-  var host by remember { mutableStateOf(discovered?.host ?: "") }
-  var companionPortText by remember { mutableStateOf(discovered?.companionPort?.toString() ?: "") }
-  var companionCreds by remember { mutableStateOf("") }
-  var airplayCreds by remember { mutableStateOf("") }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Import HAP credentials") },
-    text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Text(
-          "Paste pyatv / domusd credentials (ltpk:ltsk:atv_id:client_id) to skip PIN pairing.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-          value = name,
-          onValueChange = { name = it },
-          label = { Text("Name") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = host,
-          onValueChange = { host = it },
-          label = { Text("IP / Host") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = companionPortText,
-          onValueChange = { companionPortText = it.filter(Char::isDigit) },
-          label = { Text("Companion port (optional — auto via mDNS)") },
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = companionCreds,
-          onValueChange = { companionCreds = it },
-          label = { Text("Companion credentials") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-          value = airplayCreds,
-          onValueChange = { airplayCreds = it },
-          label = { Text("AirPlay credentials (optional)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(2.dp))
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = {
-          onImport(
-            name,
-            host,
-            companionPortText.toIntOrNull(),
-            discovered?.airplayPort ?: 7000,
-            companionCreds,
-            airplayCreds.takeIf { it.isNotBlank() },
-          )
-        },
-        enabled = host.isNotBlank() && companionCreds.count { it == ':' } == 3,
-      ) {
-        Text("Save")
-      }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
 }

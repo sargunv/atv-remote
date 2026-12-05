@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
@@ -242,7 +243,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onSubmitAirPlayPin = viewModel::submitAirPlayPin,
       onSkipAirPlay = viewModel::skipAirPlayPairing,
       onCancelPairing = viewModel::cancelPairing,
-      onImportCredentials = viewModel::importCredentials,
       onReconnect = viewModel::reconnect,
     )
   }
@@ -472,8 +472,8 @@ private fun RemotePrimaryPane(
         modifier = Modifier.weight(1f),
       )
       RemoteActionPill(
-        icon = Icons.Rounded.Tv,
-        label = "TV",
+        icon = Icons.Rounded.Home,
+        label = "Home",
         enabled = connected,
         onClick = {
           tapHaptic()

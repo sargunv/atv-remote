@@ -1,28 +1,46 @@
 package dev.sargunv.atvremote.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -46,10 +64,12 @@ import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VideoCall
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +83,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,12 +93,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,7 +113,6 @@ import kotlinx.coroutines.launch
 @OptIn(
   ExperimentalMaterial3Api::class,
   ExperimentalMaterial3ExpressiveApi::class,
-  ExperimentalLayoutApi::class,
 )
 @Composable
 fun AppsAndProfilesSheet(
@@ -128,6 +150,17 @@ fun AppsAndProfilesSheet(
   }
   var selectedTab by remember { mutableIntStateOf(0) }
   var query by remember { mutableStateOf("") }
+  var searchFocused by remember { mutableStateOf(false) }
+  val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+
+  val appsGridState = rememberLazyGridState()
+  val upNextListState = rememberLazyListState()
+  val isScrolled by
+    remember(selectedTab, appsGridState, upNextListState) {
+      derivedStateOf {
+        if (selectedTab == 0) appsGridState.canScrollBackward else upNextListState.canScrollBackward
+      }
+    }
 
   val filteredApps =
     remember(apps, query) {
@@ -139,152 +172,264 @@ fun AppsAndProfilesSheet(
         }
     }
 
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = if (selectedTab == 0) "Apps & profiles" else "Up Next",
-          style = MaterialTheme.typography.titleLarge,
-        )
-        IconButton(
-          onClick = { if (selectedTab == 0) onRefreshApps() else onRefreshUpNext(false) },
-        ) {
-          Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+  val sheetContainerColor = BottomSheetDefaults.ContainerColor
+  val headerContainerColor by
+    animateColorAsState(
+      targetValue =
+        if (isScrolled) MaterialTheme.colorScheme.surfaceContainerHigh else sheetContainerColor,
+      animationSpec = tween(durationMillis = 180),
+      label = "apps_sheet_header_color",
+    )
+  val headerDividerColor by
+    animateColorAsState(
+      targetValue =
+        if (isScrolled) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        else Color.Transparent,
+      animationSpec = tween(durationMillis = 180),
+      label = "apps_sheet_header_divider",
+    )
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    modifier = Modifier.statusBarsPadding(),
+    containerColor = sheetContainerColor,
+    // Keep the drag handle surface tinted in sync with the pinned header when scrolled so the
+    // whole top bar reads as one lifted Material 3 surface over the scrolling content.
+    dragHandle = {
+      Surface(color = headerContainerColor, modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+          BottomSheetDefaults.DragHandle()
         }
       }
-
-      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        SegmentedButton(
-          selected = selectedTab == 0,
-          onClick = { selectedTab = 0 },
-          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-          icon = {
-            Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-          },
-        ) {
-          Text("Apps")
-        }
-        SegmentedButton(
-          selected = selectedTab == 1,
-          onClick = {
-            selectedTab = 1
-            if (upNextItems.isEmpty() && !loadingUpNext) {
-              onRefreshUpNext(false)
-            }
-          },
-          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-          icon = {
-            Icon(Icons.Rounded.LiveTv, contentDescription = null, modifier = Modifier.size(18.dp))
-          },
-        ) {
-          Text(if (upNextItems.isNotEmpty()) "Up Next (${upNextItems.size})" else "Up Next")
-        }
+    },
+    // Omit Top insets from contentWindowInsets (statusBarsPadding above keeps the sheet below the
+    // status bar statically so Material 3 1.5.0 never shrinks/snaps the sheet mid-drag at the top),
+    // and only include IME insets when Search is actually focused to prevent phantom IME flashes.
+    contentWindowInsets = {
+      if (searchFocused && isWindowFocused) {
+        WindowInsets.navigationBars.union(WindowInsets.ime)
+      } else {
+        WindowInsets.navigationBars
       }
-
-      if (selectedTab == 0) {
-        if (accounts.isNotEmpty()) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    },
+  ) {
+    // Consistent generous height across both tabs so switching Apps <-> Up Next never jumps the
+    // sheet height and the list/grid gets full vertical breathing room.
+    Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
+      Surface(color = headerContainerColor, modifier = Modifier.fillMaxWidth()) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 14.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
             Text(
-              text = "Profiles",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              text = if (selectedTab == 0) "Apps & profiles" else "Up Next",
+              style = MaterialTheme.typography.titleLarge,
             )
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+            IconButton(
+              onClick = { if (selectedTab == 0) onRefreshApps() else onRefreshUpNext(false) },
             ) {
-              accounts.forEach { account ->
-                AssistChip(
-                  onClick = { onSwitchAccount(account.accountId) },
-                  label = { Text(account.name) },
-                  leadingIcon = {
-                    Icon(
-                      Icons.Rounded.Person,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  },
+              Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
+            }
+          }
+
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+              selected = selectedTab == 0,
+              onClick = { selectedTab = 0 },
+              shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+              icon = {
+                Icon(
+                  Icons.Rounded.Apps,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
                 )
-              }
+              },
+            ) {
+              Text("Apps")
+            }
+            SegmentedButton(
+              selected = selectedTab == 1,
+              onClick = {
+                selectedTab = 1
+                searchFocused = false
+                if (upNextItems.isEmpty() && !loadingUpNext) {
+                  onRefreshUpNext(false)
+                }
+              },
+              shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+              icon = {
+                Icon(
+                  Icons.Rounded.LiveTv,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+              },
+            ) {
+              Text(if (upNextItems.isNotEmpty()) "Up Next (${upNextItems.size})" else "Up Next")
             }
           }
-        }
 
-        OutlinedTextField(
-          value = query,
-          onValueChange = { query = it },
-          singleLine = true,
-          shape = RoundedCornerShape(24.dp),
-          placeholder = { Text("Search installed apps") },
-          leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-          trailingIcon = {
-            if (query.isNotEmpty()) {
-              IconButton(onClick = { query = "" }) {
-                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-              }
-            }
-          },
-          modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (loadingApps && apps.isEmpty()) {
-          Box(
-            modifier = Modifier.fillMaxWidth().height(200.dp),
-            contentAlignment = Alignment.Center,
+          AnimatedVisibility(
+            visible = selectedTab == 0,
+            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
           ) {
-            CircularWavyProgressIndicator()
-          }
-        } else if (filteredApps.isEmpty()) {
-          Box(
-            modifier = Modifier.fillMaxWidth().height(120.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = if (apps.isEmpty()) "No apps reported yet" else "No matching apps",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            OutlinedTextField(
+              value = query,
+              onValueChange = { query = it },
+              singleLine = true,
+              shape = RoundedCornerShape(24.dp),
+              placeholder = { Text("Search installed apps") },
+              leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+              trailingIcon = {
+                if (query.isNotEmpty()) {
+                  IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                  }
+                }
+              },
+              modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.isFocused },
             )
           }
+        }
+      }
+
+      HorizontalDivider(color = headerDividerColor, thickness = 1.dp)
+
+      AnimatedContent(
+        targetState = selectedTab,
+        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        label = "apps_sheet_tab_content",
+      ) { tab ->
+        if (tab == 0) {
+          AppsTabContent(
+            apps = apps,
+            filteredApps = filteredApps,
+            appIcons = appIcons,
+            accounts = accounts,
+            loading = loadingApps,
+            gridState = appsGridState,
+            onSwitchAccount = onSwitchAccount,
+            onLaunchApp = { bundleId ->
+              onLaunchApp(bundleId)
+              dismissAnimated()
+            },
+            modifier = Modifier.fillMaxSize(),
+          )
         } else {
-          LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 108.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            modifier = Modifier.fillMaxWidth().height(380.dp),
-          ) {
-            items(filteredApps, key = { it.bundleId }) { app ->
-              AppTile(
-                app = app,
-                iconBytes = appIcons[app.bundleId] ?: app.iconBytes,
-                onClick = {
-                  onLaunchApp(app.bundleId)
-                  dismissAnimated()
+          UpNextTabContent(
+            items = upNextItems,
+            artwork = upNextArtwork,
+            paginationToken = upNextPaginationToken,
+            loading = loadingUpNext,
+            listState = upNextListState,
+            onPlay = { item ->
+              onPlayUpNext(item)
+              dismissAnimated()
+            },
+            onMarkWatched = onMarkWatched,
+            onRemove = onRemoveFromUpNext,
+            onLoadMore = { onRefreshUpNext(true) },
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AppsTabContent(
+  apps: List<AppEntry>,
+  filteredApps: List<AppEntry>,
+  appIcons: Map<String, ByteArray>,
+  accounts: List<UserAccountEntry>,
+  loading: Boolean,
+  gridState: LazyGridState,
+  onSwitchAccount: (String) -> Unit,
+  onLaunchApp: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (loading && apps.isEmpty()) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+      CircularWavyProgressIndicator()
+    }
+    return
+  }
+
+  if (filteredApps.isEmpty() && accounts.isEmpty()) {
+    Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+      Text(
+        text = if (apps.isEmpty()) "No apps reported yet" else "No matching apps",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    return
+  }
+
+  LazyVerticalGrid(
+    state = gridState,
+    columns = GridCells.Adaptive(minSize = 96.dp),
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
+    modifier = modifier,
+  ) {
+    if (accounts.isNotEmpty()) {
+      item(key = "profiles", span = { GridItemSpan(maxLineSpan) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Profiles",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(accounts, key = { it.accountId }) { account ->
+              AssistChip(
+                onClick = { onSwitchAccount(account.accountId) },
+                label = { Text(account.name) },
+                leadingIcon = {
+                  Icon(
+                    Icons.Rounded.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
                 },
               )
             }
           }
         }
-      } else {
-        UpNextTabContent(
-          items = upNextItems,
-          artwork = upNextArtwork,
-          paginationToken = upNextPaginationToken,
-          loading = loadingUpNext,
-          onPlay = { item ->
-            onPlayUpNext(item)
-            dismissAnimated()
-          },
-          onMarkWatched = onMarkWatched,
-          onRemove = onRemoveFromUpNext,
-          onLoadMore = { onRefreshUpNext(true) },
+      }
+    }
+
+    if (filteredApps.isEmpty()) {
+      item(key = "no-apps", span = { GridItemSpan(maxLineSpan) }) {
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = if (apps.isEmpty()) "No apps reported yet" else "No matching apps",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    } else {
+      items(filteredApps, key = { it.bundleId }) { app ->
+        AppTile(
+          app = app,
+          iconBytes = appIcons[app.bundleId] ?: app.iconBytes,
+          onClick = { onLaunchApp(app.bundleId) },
         )
       }
     }
@@ -298,26 +443,22 @@ private fun UpNextTabContent(
   artwork: Map<String, ByteArray>,
   paginationToken: String?,
   loading: Boolean,
+  listState: LazyListState,
   onPlay: (UpNextEntry) -> Unit,
   onMarkWatched: (String) -> Unit,
   onRemove: (String) -> Unit,
   onLoadMore: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   if (loading && items.isEmpty()) {
-    Box(
-      modifier = Modifier.fillMaxWidth().height(220.dp),
-      contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
       CircularWavyProgressIndicator()
     }
     return
   }
 
   if (items.isEmpty()) {
-    Box(
-      modifier = Modifier.fillMaxWidth().height(180.dp),
-      contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
       Text(
         text = "No Up Next items reported by this Apple TV.",
         style = MaterialTheme.typography.bodyMedium,
@@ -329,9 +470,10 @@ private fun UpNextTabContent(
   }
 
   LazyColumn(
+    state = listState,
     verticalArrangement = Arrangement.spacedBy(10.dp),
-    contentPadding = PaddingValues(bottom = 12.dp),
-    modifier = Modifier.fillMaxWidth().height(390.dp),
+    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
+    modifier = modifier,
   ) {
     items(items, key = { it.identifier }) { item ->
       UpNextRow(
@@ -466,80 +608,92 @@ private fun AppTile(app: AppEntry, iconBytes: ByteArray?, onClick: () -> Unit) {
         .ifEmpty { "TV" }
     }
 
-  Surface(
-    shape = RoundedCornerShape(20.dp),
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    modifier = Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick),
+  val iconShape = RoundedCornerShape(14.dp)
+
+  // Render clean 5:3 app artwork directly on the sheet surface with the label underneath
+  // instead of wrapping every icon inside a nested card.
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(onClick = onClick)
+        .padding(
+          2.dp,
+        ),
   ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .aspectRatio(5f / 3f)
+          .clip(iconShape)
+          .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+      contentAlignment = Alignment.Center,
     ) {
-      val iconShape = RoundedCornerShape(12.dp)
-      // tvOS native app icons (`ImageKey`) are 5:3 landscape cards (e.g. 400x240); square icons
-      // from iTunes Lookup stay 1:1 centered inside the same 5:3 visual height so nothing crops.
-      Box(
-        modifier = Modifier.fillMaxWidth().aspectRatio(5f / 3f),
-        contentAlignment = Alignment.Center,
-      ) {
-        when {
-          decodedIcon != null -> {
-            val aspect = decodedIcon.width.toFloat() / decodedIcon.height.coerceAtLeast(1).toFloat()
-            val iconModifier =
-              if (aspect > 1.2f) {
-                Modifier.fillMaxSize().clip(iconShape)
-              } else {
-                Modifier.aspectRatio(1f).clip(iconShape)
-              }
+      when {
+        decodedIcon != null -> {
+          val aspect = decodedIcon.width.toFloat() / decodedIcon.height.coerceAtLeast(1).toFloat()
+          if (aspect > 1.2f) {
             Image(
               bitmap = decodedIcon,
               contentDescription = app.name,
-              contentScale = if (aspect > 1.2f) ContentScale.Fit else ContentScale.Crop,
-              modifier = iconModifier,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            Image(
+              bitmap = decodedIcon,
+              contentDescription = app.name,
+              contentScale = ContentScale.Crop,
+              modifier =
+                Modifier.fillMaxHeight()
+                  .padding(4.dp)
+                  .aspectRatio(1f)
+                  .clip(
+                    RoundedCornerShape(10.dp),
+                  ),
             )
           }
-          appleStyle != null -> {
-            Box(
-              modifier =
-                Modifier.fillMaxSize()
-                  .clip(iconShape)
-                  .background(Brush.linearGradient(listOf(appleStyle.start, appleStyle.end))),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = appleStyle.icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(28.dp),
-              )
-            }
+        }
+        appleStyle != null -> {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(Brush.linearGradient(listOf(appleStyle.start, appleStyle.end))),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = appleStyle.icon,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(28.dp),
+            )
           }
-          else -> {
-            Box(
-              modifier =
-                Modifier.fillMaxSize().clip(iconShape).background(accent.copy(alpha = 0.22f)),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = initials,
-                style = MaterialTheme.typography.titleMedium,
-                color = accent,
-              )
-            }
+        }
+        else -> {
+          Box(
+            modifier = Modifier.fillMaxSize().background(accent.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = initials,
+              style = MaterialTheme.typography.titleMedium,
+              color = accent,
+            )
           }
         }
       }
-
-      Text(
-        text = app.name,
-        style = MaterialTheme.typography.labelMedium,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        minLines = 2,
-      )
     }
+
+    Text(
+      text = app.name,
+      style = MaterialTheme.typography.labelMedium,
+      textAlign = TextAlign.Center,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+    )
   }
 }
 

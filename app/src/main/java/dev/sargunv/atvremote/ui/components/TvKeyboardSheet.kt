@@ -18,11 +18,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.sargunv.atvremote.data.TextInputSession
@@ -99,12 +104,22 @@ fun TvKeyboardBottomSheet(
       initialValue = SheetValue.Hidden,
       enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+  var fieldFocused by remember { mutableStateOf(false) }
+  val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
+    modifier = Modifier.statusBarsPadding(),
+    contentWindowInsets = {
+      if (fieldFocused && isWindowFocused) {
+        WindowInsets.navigationBars.union(WindowInsets.ime)
+      } else {
+        WindowInsets.navigationBars
+      }
+    },
   ) {
-    // ModalBottomSheet already handles IME insets on its dialog window; avoid a second
-    // .imePadding() which causes double-height jumps when multitasking away and back.
+    // ModalBottomSheet applies navigationBars + focus-gated IME insets via contentWindowInsets.
     TvKeyboardContent(
       session = session,
       onInsertText = onInsertText,
@@ -112,11 +127,8 @@ fun TvKeyboardBottomSheet(
       onSetText = onSetText,
       onClearText = onClearText,
       onSubmit = onSubmit,
-      modifier =
-        Modifier.fillMaxWidth()
-          .navigationBarsPadding()
-          .padding(horizontal = 20.dp)
-          .padding(bottom = 16.dp),
+      onFocusChanged = { fieldFocused = it },
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
     )
   }
 }
@@ -130,6 +142,7 @@ fun TvKeyboardContent(
   onClearText: () -> Unit,
   onSubmit: () -> Unit,
   onClose: (() -> Unit)? = null,
+  onFocusChanged: ((Boolean) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -302,6 +315,8 @@ fun TvKeyboardContent(
                   false
                 }
               }
+
+              setOnFocusChangeListener { _, hasFocus -> onFocusChanged?.invoke(hasFocus) }
 
               editTextRef = this
               post {

@@ -335,36 +335,6 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     }
   }
 
-  fun importCredentials(
-    name: String,
-    host: String,
-    companionPort: Int?,
-    airplayPort: Int,
-    companionCreds: String,
-    airplayCreds: String?,
-    deviceId: String? = null,
-    model: String? = null,
-  ) {
-    viewModelScope.launch {
-      val trimmedComp = companionCreds.trim()
-      val trimmedAir = airplayCreds?.trim()?.takeIf { it.isNotEmpty() }
-      val device =
-        SavedAppleTv(
-          id = deviceId?.takeIf { it.isNotBlank() } ?: host.trim(),
-          name = name.trim().ifEmpty { "Apple TV" },
-          host = host.trim(),
-          model = model,
-          companionPort = companionPort,
-          airplayPort = airplayPort,
-          companionCredentials = trimmedComp,
-          airplayCredentials = trimmedAir,
-        )
-      sessionManager.deviceStore.saveDevice(device)
-      pairingStep.value = PairingStep.Idle
-      sheetState.update { it.copy(devices = false) }
-    }
-  }
-
   fun cancelPairing() {
     viewModelScope.launch(Dispatchers.IO) {
       cancelPairingHandle()
