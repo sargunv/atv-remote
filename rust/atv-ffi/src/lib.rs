@@ -6,32 +6,109 @@ use tokio::sync::{Mutex, broadcast, watch};
 
 uniffi::setup_scaffolding!();
 
+/// Errors surfaced to Kotlin, grouped by what the user can do about them.
+///
+/// `detail` carries the underlying `ratv` message for logs. It can contain
+/// protocol jargon and LAN addresses, so the app must not show it to users.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum AtvError {
+    /// The Apple TV did not answer in time.
+    #[error("{detail}")]
+    Timeout { detail: String },
+    /// The Apple TV refused the connection or the network has no route to it.
+    #[error("{detail}")]
+    Unreachable { detail: String },
+    /// An established connection closed or reset.
+    #[error("{detail}")]
+    ConnectionLost { detail: String },
+    /// Wrong PIN, or the Apple TV no longer accepts the saved credentials.
+    #[error("{detail}")]
+    AuthenticationFailed { detail: String },
+    /// The Apple TV is busy or rate-limiting pairing attempts.
+    #[error("{detail}")]
+    Busy { detail: String },
+    /// Any other failure, such as a malformed or unexpected response.
     #[error("{detail}")]
     Protocol { detail: String },
 }
 
 impl From<ratv::companion::Error> for AtvError {
     fn from(err: ratv::companion::Error) -> Self {
-        Self::Protocol {
-            detail: err.to_string(),
+        use ratv::companion::Error as E;
+        let detail = err.to_string();
+        match err {
+            E::Io(io) => Self::from_io(&io, detail),
+            E::Hap(hap) => Self::from_hap(&hap, detail),
+            E::Timeout(_) => Self::Timeout { detail },
+            E::Closed(_) => Self::ConnectionLost { detail },
+            _ => Self::Protocol { detail },
         }
     }
 }
 
 impl From<ratv::airplay::Error> for AtvError {
     fn from(err: ratv::airplay::Error) -> Self {
-        Self::Protocol {
-            detail: err.to_string(),
+        use ratv::airplay::Error as E;
+        let detail = err.to_string();
+        match err {
+            E::Io(io) => Self::from_io(&io, detail),
+            E::Hap(hap) => Self::from_hap(&hap, detail),
+            E::Timeout => Self::Timeout { detail },
+            E::SessionClosed => Self::ConnectionLost { detail },
+            // 470 is AirPlay's "Connection Authorization Required".
+            E::HttpStatus {
+                status: 401 | 403 | 470,
+                ..
+            } => Self::AuthenticationFailed { detail },
+            E::HttpStatus { status: 503, .. } => Self::Busy { detail },
+            _ => Self::Protocol { detail },
         }
     }
 }
 
 impl From<ratv::hap::Error> for AtvError {
     fn from(err: ratv::hap::Error) -> Self {
-        Self::Protocol {
-            detail: err.to_string(),
+        let detail = err.to_string();
+        Self::from_hap(&err, detail)
+    }
+}
+
+impl AtvError {
+    fn from_io(err: &std::io::Error, detail: String) -> Self {
+        use std::io::ErrorKind as K;
+        match err.kind() {
+            K::TimedOut => Self::Timeout { detail },
+            K::ConnectionRefused
+            | K::HostUnreachable
+            | K::NetworkUnreachable
+            | K::NetworkDown
+            | K::AddrNotAvailable => Self::Unreachable { detail },
+            K::ConnectionReset
+            | K::ConnectionAborted
+            | K::BrokenPipe
+            | K::NotConnected
+            | K::UnexpectedEof => Self::ConnectionLost { detail },
+            _ => Self::Protocol { detail },
+        }
+    }
+
+    fn from_hap(err: &ratv::hap::Error, detail: String) -> Self {
+        use ratv::hap::Error as E;
+        match err {
+            E::Io(io) => Self::from_io(io, detail),
+            E::UnexpectedEof => Self::ConnectionLost { detail },
+            // Codes from HAP's TLV8 error table: 0x02 Authentication, 0x03 BackOff,
+            // 0x04 MaxPeers, 0x05 MaxTries, 0x06 Unavailable, 0x07 Busy.
+            E::HapStatus { code: 0x02, .. } => Self::AuthenticationFailed { detail },
+            E::HapStatus {
+                code: 0x03..=0x07, ..
+            } => Self::Busy { detail },
+            E::Srp(_)
+            | E::Signature(_)
+            | E::DeviceIdMismatch
+            | E::InvalidCredentials(_)
+            | E::InvalidHex(_) => Self::AuthenticationFailed { detail },
+            _ => Self::Protocol { detail },
         }
     }
 }
@@ -1006,5 +1083,48 @@ mod tests {
     fn maps_remote_buttons_cleanly() {
         let btn: ratv::RemoteButton = FfiRemoteButton::PlayPause.into();
         assert_eq!(btn, ratv::RemoteButton::PlayPause);
+    }
+
+    #[test]
+    fn classifies_errors_by_user_action() {
+        use ratv::companion::Error as C;
+        use std::io::{Error as IoError, ErrorKind};
+
+        let timeout: AtvError = C::Timeout("connecting to Companion at 10.0.0.1:1".into()).into();
+        assert!(matches!(timeout, AtvError::Timeout { .. }));
+
+        let refused: AtvError = C::Io(IoError::from(ErrorKind::ConnectionRefused)).into();
+        assert!(matches!(refused, AtvError::Unreachable { .. }));
+
+        let closed: AtvError = C::Closed("reset".into()).into();
+        assert!(matches!(closed, AtvError::ConnectionLost { .. }));
+
+        let wrong_pin: AtvError = C::Hap(ratv::hap::Error::HapStatus {
+            code: 0x02,
+            label: "Authentication",
+        })
+        .into();
+        assert!(matches!(wrong_pin, AtvError::AuthenticationFailed { .. }));
+
+        let backoff: AtvError = ratv::hap::Error::HapStatus {
+            code: 0x03,
+            label: "BackOff",
+        }
+        .into();
+        assert!(matches!(backoff, AtvError::Busy { .. }));
+
+        let airplay_auth: AtvError = ratv::airplay::Error::HttpStatus {
+            method: "POST".into(),
+            uri: "/pair-verify".into(),
+            status: 470,
+        }
+        .into();
+        assert!(matches!(
+            airplay_auth,
+            AtvError::AuthenticationFailed { .. }
+        ));
+
+        let protocol: AtvError = C::Protocol("unexpected frame".into()).into();
+        assert!(matches!(protocol, AtvError::Protocol { .. }));
     }
 }

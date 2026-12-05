@@ -1,5 +1,6 @@
 package dev.sargunv.atvremote.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import dev.sargunv.atvremote.data.SavedAppleTv
 import dev.sargunv.atvremote.data.TouchPhase
 import dev.sargunv.atvremote.data.UpNextEntry
 import dev.sargunv.atvremote.data.UserSettings
+import dev.sargunv.atvremote.data.pairingErrorMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +22,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private const val TAG = "RemoteViewModel"
 
 sealed interface PairingStep {
   data object Idle : PairingStep
@@ -253,8 +257,9 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
           pairingStep.value = PairingStep.WaitingCompanionPin(target)
         }
         .onFailure { ex ->
+          Log.w(TAG, "Companion pairing start failed", ex)
           pairingStep.value =
-            PairingStep.Failed(target, ex.message ?: "Could not start Companion pairing")
+            PairingStep.Failed(target, ex.pairingErrorMessage("Couldn't start pairing."))
         }
     }
   }
@@ -278,8 +283,12 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
           pairingStep.value = PairingStep.WaitingAirPlayPin(target, device.companionCredentials)
         }
         .onFailure { ex ->
+          Log.w(TAG, "AirPlay pairing start failed", ex)
           pairingStep.value =
-            PairingStep.Failed(target, ex.message ?: "Could not start Now Playing pairing")
+            PairingStep.Failed(
+              target,
+              ex.pairingErrorMessage("Couldn't start Now Playing pairing."),
+            )
         }
     }
   }
@@ -299,14 +308,16 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
               activePairingHandle = airplayHandle
               pairingStep.value = PairingStep.WaitingAirPlayPin(step.target, companionCreds)
             }
-            .onFailure {
+            .onFailure { ex ->
+              Log.w(TAG, "AirPlay pairing start failed; saving Companion pairing only", ex)
               // AirPlay pairing failed or unavailable — still save Companion pairing!
               savePairedDevice(step.target, companionCreds, null)
             }
         }
         .onFailure { ex ->
+          Log.w(TAG, "Companion pairing failed", ex)
           pairingStep.value =
-            step.copy(busy = false, error = ex.message ?: "Incorrect PIN or pairing failed")
+            step.copy(busy = false, error = ex.pairingErrorMessage("Pairing failed. Try again."))
         }
     }
   }
@@ -322,7 +333,9 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
           savePairedDevice(step.target, step.companionCreds, airplayCreds)
         }
         .onFailure { ex ->
-          pairingStep.value = step.copy(busy = false, error = ex.message ?: "Incorrect AirPlay PIN")
+          Log.w(TAG, "AirPlay pairing failed", ex)
+          pairingStep.value =
+            step.copy(busy = false, error = ex.pairingErrorMessage("Pairing failed. Try again."))
         }
     }
   }

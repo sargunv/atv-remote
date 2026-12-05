@@ -213,8 +213,7 @@ class AtvSessionManager(
         _state.update {
           it.copy(
             connectionState = ConnectionState.Error,
-            connectionError =
-              "Apple TV port not found via mDNS yet. Make sure both devices are on the same Wi-Fi.",
+            connectionError = APPLE_TV_NOT_FOUND_MESSAGE,
           )
         }
         return@launch
@@ -274,7 +273,7 @@ class AtvSessionManager(
         _state.update {
           it.copy(
             connectionState = ConnectionState.Error,
-            connectionError = ex.message ?: "Failed to connect to Apple TV",
+            connectionError = ex.connectionErrorMessage(),
           )
         }
         return@launch
@@ -362,7 +361,7 @@ class AtvSessionManager(
             _state.update {
               it.copy(
                 connectionState = ConnectionState.Disconnected,
-                connectionError = event.reason,
+                connectionError = "Lost connection to Apple TV.",
                 textInput = null,
               )
             }
