@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import android.util.LruCache
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -290,7 +291,7 @@ class AppIconRepository(
     val file = File(cacheDir, "$key.img")
     if (!file.exists()) return null
     if (clockMs() - file.lastModified() > DISK_CACHE_TTL_MS) {
-      runCatching { file.delete() }
+      file.delete()
       return null
     }
     val bytes =
@@ -301,10 +302,10 @@ class AppIconRepository(
 
   private fun putCache(key: String, bytes: ByteArray) {
     memoryCache.put(key, bytes)
-    runCatching {
-      val file = File(cacheDir, "$key.img")
-      file.writeBytes(bytes)
-    }
+    // The disk copy is only a cache; the memory copy already serves this run.
+    try {
+      File(cacheDir, "$key.img").writeBytes(bytes)
+    } catch (_: IOException) {}
   }
 
   companion object {

@@ -12,11 +12,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Native Android mDNS discovery via [NsdManager] for Apple TV `_companion-link._tcp` and
- * `_airplay._tcp` services. Merges both records per device so ephemeral Companion ports are always
- * fresh even after tvOS reboots.
- */
 /** Live Apple TVs on the local network. */
 interface AppleTvDiscovery {
   val devices: StateFlow<List<DiscoveredAppleTv>>
@@ -26,6 +21,11 @@ interface AppleTvDiscovery {
   fun stop()
 }
 
+/**
+ * Native Android mDNS discovery via [NsdManager] for Apple TV `_companion-link._tcp` and
+ * `_airplay._tcp` services. Merges both records per device so ephemeral Companion ports are always
+ * fresh even after tvOS reboots.
+ */
 class NsdDiscovery(context: Context) : AppleTvDiscovery {
   private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
   private val executor = Executors.newSingleThreadExecutor()
@@ -205,6 +205,9 @@ class NsdDiscovery(context: Context) : AppleTvDiscovery {
     rebuildMergedList()
   }
 
+  // NSD callbacks arrive on several threads; rebuilding under a lock keeps a stale list from being
+  // published after a newer one.
+  @Synchronized
   private fun rebuildMergedList() {
     val byHost = LinkedHashMap<String, DiscoveredAppleTv>()
 

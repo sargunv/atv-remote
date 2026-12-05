@@ -115,10 +115,12 @@ class SiriVoiceStreamer {
       } catch (ex: Exception) {
         Log.w(TAG, "Siri voice streaming error", ex)
       } finally {
-        runCatching { recorder.stop() }
-        runCatching { recorder.release() }
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
+        // Release everything even if one step fails, such as stop() on a recorder that never
+        // started.
+        quietly { recorder.stop() }
+        quietly { recorder.release() }
+        quietly { codec?.stop() }
+        quietly { codec?.release() }
       }
     }
 
@@ -182,4 +184,10 @@ class SiriVoiceStreamer {
       return sqrt(sumSq / count).toFloat().coerceIn(0f, 1f)
     }
   }
+}
+
+private inline fun quietly(block: () -> Unit) {
+  try {
+    block()
+  } catch (_: Exception) {}
 }
