@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
@@ -20,14 +21,47 @@ import dev.sargunv.atvremote.MainActivity
 import dev.sargunv.atvremote.R
 import dev.sargunv.atvremote.data.ActiveSessionSnapshot
 import dev.sargunv.atvremote.data.ConnectionState
+import dev.sargunv.atvremote.data.NowPlayingState
 import dev.sargunv.atvremote.data.PlaybackState
-import dev.sargunv.atvremote.data.TextInputSession
+import dev.sargunv.atvremote.data.PowerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+/** What the media notification and [MediaSession] show. */
+private data class MediaModel(
+  val deviceName: String,
+  val connectionState: ConnectionState,
+  val powerState: PowerState,
+  val nowPlaying: NowPlayingState,
+) {
+  constructor(
+    snapshot: ActiveSessionSnapshot,
+  ) : this(
+    deviceName = snapshot.activeDevice?.name ?: "Apple TV",
+    connectionState = snapshot.connectionState,
+    powerState = snapshot.powerState,
+    nowPlaying = snapshot.nowPlaying,
+  )
+}
+
+/** The keyboard prompt to show, or null for none. */
+private data class KeyboardPrompt(val title: String, val text: String)
+
+private fun ActiveSessionSnapshot.keyboardPrompt(): KeyboardPrompt? {
+  val session = textInput?.takeUnless { isAppInForeground } ?: return null
+  return KeyboardPrompt(
+    title = if (session.isCredentialField) "Apple TV Password & Autofill" else "Apple TV Keyboard",
+    text =
+      listOfNotNull(session.appName, session.prompt ?: session.title, session.primaryDomain)
+        .joinToString(" · ")
+        .ifBlank { "Tap to type or autofill on Apple TV" },
+  )
+}
 
 /**
  * Foreground service that mirrors Apple TV Now Playing into Android's lockscreen/shade Media
@@ -38,6 +72,7 @@ class AtvRemoteService : Service() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private lateinit var mediaSession: MediaSession
   private lateinit var notificationManager: NotificationManager
+  private var artwork: Pair<ByteArray, Bitmap?>? = null
 
   private val sessionManager
     get() = (application as AtvRemoteApplication).sessionManager
@@ -69,7 +104,7 @@ class AtvRemoteService : Service() {
         isActive = true
       }
 
-    val initialNotif = buildMediaNotification(sessionManager.state.value)
+    val initialNotif = buildMediaNotification(MediaModel(sessionManager.state.value))
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         NOTIF_ID_MEDIA,
@@ -80,12 +115,25 @@ class AtvRemoteService : Service() {
       startForeground(NOTIF_ID_MEDIA, initialNotif)
     }
 
+    // The session state changes far more often than these show (Siri levels, app lists), so each
+    // collector only reacts to what it displays.
     scope.launch {
-      sessionManager.state.collectLatest { snapshot ->
-        updateMediaSession(snapshot)
-        notificationManager.notify(NOTIF_ID_MEDIA, buildMediaNotification(snapshot))
-        updateKeyboardNotification(snapshot.textInput, snapshot.isAppInForeground)
+      sessionManager.state.map(::MediaModel).distinctUntilChanged().collect { model ->
+        updateMediaSession(model)
+        notificationManager.notify(NOTIF_ID_MEDIA, buildMediaNotification(model))
       }
+    }
+    scope.launch {
+      sessionManager.deviceStore.settings
+        .map { it.backgroundServiceEnabled }
+        .distinctUntilChanged()
+        .collect { enabled -> if (!enabled) stopSelf() }
+    }
+    scope.launch {
+      sessionManager.state
+        .map { it.keyboardPrompt() }
+        .distinctUntilChanged()
+        .collect(::updateKeyboardNotification)
     }
   }
 
@@ -94,10 +142,6 @@ class AtvRemoteService : Service() {
       ACTION_PLAY_PAUSE -> sessionManager.togglePlayPause()
       ACTION_SKIP_BACK -> sessionManager.skipBackward(10.0)
       ACTION_SKIP_FORWARD -> sessionManager.skipForward(10.0)
-      ACTION_STOP_SERVICE -> {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-      }
     }
     return START_STICKY
   }
@@ -136,21 +180,26 @@ class AtvRemoteService : Service() {
     notificationManager.createNotificationChannel(keyboardChannel)
   }
 
-  private fun updateMediaSession(snapshot: ActiveSessionSnapshot) {
-    val np = snapshot.nowPlaying
-    val deviceName = snapshot.activeDevice?.name ?: "Apple TV"
+  /** Decode artwork only when it changes; Now Playing updates mostly move the position. */
+  private fun artworkBitmap(np: NowPlayingState): Bitmap? {
+    val bytes = np.artworkBytes?.takeIf { np.hasContent } ?: return null
+    artwork?.let { (cached, bitmap) -> if (cached.contentEquals(bytes)) return bitmap }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size).also { artwork = bytes to it }
+  }
+
+  private fun updateMediaSession(model: MediaModel) {
+    val np = model.nowPlaying
     val active = np.hasContent
 
     val meta =
       MediaMetadata.Builder()
         .putString(
           MediaMetadata.METADATA_KEY_TITLE,
-          if (active) np.title ?: deviceName else deviceName,
+          if (active) np.title ?: model.deviceName else model.deviceName,
         )
         .putString(
           MediaMetadata.METADATA_KEY_ARTIST,
-          if (active) np.artist ?: np.appName ?: snapshot.powerState.name
-          else snapshot.powerState.name,
+          if (active) np.artist ?: np.appName ?: model.powerState.name else model.powerState.name,
         )
         .apply {
           if (active) {
@@ -158,11 +207,7 @@ class AtvRemoteService : Service() {
             np.durationSecs?.let {
               putLong(MediaMetadata.METADATA_KEY_DURATION, (it * 1000.0).toLong())
             }
-            np.artworkBytes?.let { bytes ->
-              BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bmp ->
-                putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
-              }
-            }
+            artworkBitmap(np)?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
           }
         }
         .build()
@@ -176,7 +221,8 @@ class AtvRemoteService : Service() {
         PlaybackState.Stopped,
         PlaybackState.Idle -> PlatformPlaybackState.STATE_STOPPED
       }
-    val positionMs = ((np.elapsedSecs ?: 0.0) * 1000.0).toLong()
+    // The platform extrapolates from now, so report where playback is now, not when last sampled.
+    val positionMs = ((np.interpolatedElapsedSecs() ?: 0.0) * 1000.0).toLong()
     val speed = np.playbackRate ?: if (np.state == PlaybackState.Playing) 1f else 0f
 
     val actions =
@@ -197,7 +243,7 @@ class AtvRemoteService : Service() {
     )
   }
 
-  private fun buildMediaNotification(snapshot: ActiveSessionSnapshot): Notification {
+  private fun buildMediaNotification(model: MediaModel): Notification {
     val openIntent =
       PendingIntent.getActivity(
         this,
@@ -208,17 +254,15 @@ class AtvRemoteService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val np = snapshot.nowPlaying
+    val np = model.nowPlaying
     val active = np.hasContent
-    val deviceName = snapshot.activeDevice?.name ?: "Apple TV"
-    val title = if (active) np.title ?: deviceName else deviceName
+    val title = if (active) np.title ?: model.deviceName else model.deviceName
     val subtitle =
       when {
         active && !np.artist.isNullOrBlank() -> np.artist
         active && !np.appName.isNullOrBlank() -> np.appName
-        snapshot.connectionState == ConnectionState.Connected ->
-          "Connected · ${snapshot.powerState.name}"
-        snapshot.connectionState == ConnectionState.Connecting -> "Connecting…"
+        model.connectionState == ConnectionState.Connected -> "Connected · ${model.powerState.name}"
+        model.connectionState == ConnectionState.Connecting -> "Connecting…"
         else -> "Disconnected"
       }
 
@@ -265,17 +309,12 @@ class AtvRemoteService : Service() {
             .setShowActionsInCompactView(0, 1, 2),
         )
 
-    if (active) {
-      np.artworkBytes?.let { bytes ->
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { builder.setLargeIcon(it) }
-      }
-    }
-
+    artworkBitmap(np)?.let { builder.setLargeIcon(it) }
     return builder.build()
   }
 
-  private fun updateKeyboardNotification(session: TextInputSession?, appInForeground: Boolean) {
-    if (session == null || appInForeground) {
+  private fun updateKeyboardNotification(prompt: KeyboardPrompt?) {
+    if (prompt == null) {
       notificationManager.cancel(NOTIF_ID_KEYBOARD)
       return
     }
@@ -291,23 +330,13 @@ class AtvRemoteService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val label =
-      if (session.isCredentialField) "Apple TV Password & Autofill" else "Apple TV Keyboard"
-    val contextText =
-      listOfNotNull(
-          session.appName,
-          session.prompt ?: session.title,
-          session.primaryDomain,
-        )
-        .joinToString(" · ")
-        .ifBlank { "Tap to type or autofill on Apple TV" }
-
     val notif =
       Notification.Builder(this, CHANNEL_KEYBOARD)
         .setSmallIcon(R.drawable.ic_tile_remote)
-        .setContentTitle(label)
-        .setContentText(contextText)
+        .setContentTitle(prompt.title)
+        .setContentText(prompt.text)
         .setCategory(Notification.CATEGORY_STATUS)
+        .setOnlyAlertOnce(true)
         .setAutoCancel(true)
         .setContentIntent(openKeyboardIntent)
         .build()
@@ -332,15 +361,10 @@ class AtvRemoteService : Service() {
     const val ACTION_PLAY_PAUSE = "dev.sargunv.atvremote.action.PLAY_PAUSE"
     const val ACTION_SKIP_BACK = "dev.sargunv.atvremote.action.SKIP_BACK"
     const val ACTION_SKIP_FORWARD = "dev.sargunv.atvremote.action.SKIP_FORWARD"
-    const val ACTION_STOP_SERVICE = "dev.sargunv.atvremote.action.STOP"
 
     fun start(context: Context) {
       val intent = Intent(context, AtvRemoteService::class.java)
       context.startForegroundService(intent)
-    }
-
-    fun stop(context: Context) {
-      context.stopService(Intent(context, AtvRemoteService::class.java))
     }
   }
 }
