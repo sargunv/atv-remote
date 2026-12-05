@@ -925,7 +925,7 @@ struct AirPlayWatches {
 
 #[derive(uniffi::Object)]
 pub struct FfiAirPlayClient {
-    client: ratv::AirPlayMrpClient,
+    client: Arc<ratv::AirPlayMrpClient>,
     watches: Mutex<AirPlayWatches>,
 }
 
@@ -946,7 +946,7 @@ pub async fn connect_airplay(
         last_artwork_request_id: None,
     };
     Ok(Arc::new(FfiAirPlayClient {
-        client,
+        client: Arc::new(client),
         watches: Mutex::new(watches),
     }))
 }
@@ -977,16 +977,19 @@ impl FfiAirPlayClient {
         }
 
         let np = now_playing.borrow_and_update().clone();
-        let mut art = artwork.borrow_and_update().clone();
+        let art = artwork.borrow_and_update().clone();
         let vol = volume.borrow_and_update().clone();
 
-        // Automatically fetch cover art once per track if tvOS marked artwork available.
+        // Request cover art once per track if tvOS marked it available. Don't wait for it: the
+        // reply goes through the client's tracker, which publishes it on the artwork watch, so
+        // the art arrives as its own update instead of holding back this one.
         let track_key = np.artwork_id.clone().or_else(|| np.title.clone());
         if np.artwork_available && art.is_none() && track_key != *last_artwork_request_id {
             *last_artwork_request_id = track_key;
-            if let Ok(Some(fetched)) = self.client.fetch_artwork(600.0, 600.0).await {
-                art = Some(fetched);
-            }
+            let client = Arc::clone(&self.client);
+            tokio::spawn(async move {
+                let _ = client.fetch_artwork(600.0, 600.0).await;
+            });
         }
 
         Some(build_ffi_now_playing(&np, art.as_ref(), &vol))

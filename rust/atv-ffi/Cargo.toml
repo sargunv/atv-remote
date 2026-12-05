@@ -19,7 +19,7 @@ bindgen-cli = ["uniffi/cli"]
 
 [dependencies]
 hex = "0.4"
-ratv = { git = "https://github.com/sargunv/ratv.git", rev = "9ad4dbe28bc08391c8e379d8dfe94890779dfc0a", default-features = false, features = [
+ratv = { git = "https://github.com/sargunv/ratv.git", rev = "de37b01eee8537e2117db479931845df480599e8", default-features = false, features = [
   "companion",
   "airplay",
 ] }
