@@ -69,6 +69,23 @@ class DeviceStore(private val context: Context) {
     }
   }
 
+  /**
+   * Update a saved device in place without changing the active selection. A no-op when the device
+   * has since been removed.
+   */
+  suspend fun updateDevice(deviceId: String, transform: (SavedAppleTv) -> SavedAppleTv) {
+    context.dataStore.edit { prefs ->
+      val current =
+        prefs[KEY_DEVICES_ENC]?.let {
+          runCatching { json.decodeFromString<List<SavedAppleTv>>(CryptoBox.decrypt(it)) }
+            .getOrDefault(emptyList())
+        } ?: return@edit
+      if (current.none { it.id == deviceId }) return@edit
+      val updated = current.map { if (it.id == deviceId) transform(it) else it }
+      prefs[KEY_DEVICES_ENC] = CryptoBox.encrypt(json.encodeToString(updated))
+    }
+  }
+
   suspend fun removeDevice(deviceId: String) {
     context.dataStore.edit { prefs ->
       val current =
