@@ -29,21 +29,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.SiriRemoteStatus
 import dev.sargunv.atvremote.data.UserSettings
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,21 +59,8 @@ fun TvControlsSheet(
   onSetBackgroundServiceEnabled: (Boolean) -> Unit,
   onSetInterceptSystemBack: (Boolean) -> Unit,
 ) {
-  val sheetState =
-    rememberBottomSheetState(
-      initialValue = SheetValue.Hidden,
-      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-  val scope = rememberCoroutineScope()
-  val dismissAnimated: () -> Unit = {
-    scope
-      .launch { sheetState.hide() }
-      .invokeOnCompletion {
-        if (!sheetState.isVisible) {
-          onDismiss()
-        }
-      }
-  }
+  val sheetState = rememberExpandedSheetState()
+  val dismissAnimated = rememberAnimatedDismiss(sheetState, onDismiss)
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,

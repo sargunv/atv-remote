@@ -14,11 +14,13 @@ import dev.sargunv.atvremote.data.TouchPhase
 import dev.sargunv.atvremote.data.UpNextEntry
 import dev.sargunv.atvremote.data.UserSettings
 import dev.sargunv.atvremote.data.pairingErrorMessage
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,12 +69,25 @@ data class RemoteUiState(
 class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel() {
   private val sheetState = MutableStateFlow(SheetFlags())
   private val pairingStep = MutableStateFlow<PairingStep>(PairingStep.Idle)
-  private var activePairingHandle: PairingHandle? = null
   private var lastTextSessionId: String? = null
+
+  // Pairing runs one step at a time. Each step cancels the previous one, so a cancelled or
+  // restarted pairing can't come back and overwrite the dialog. Only touched on the main thread.
+  private var pairingJob: Job? = null
+  private var pairingHandle: PairingHandle? = null
+
+  /**
+   * The Siri microphone level, separate from [uiState] because it changes with every 20 ms audio
+   * packet and only the Siri indicators need it.
+   */
+  val siriAudioLevel: StateFlow<Float> =
+    sessionManager.state
+      .map { it.siriAudioLevel }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0f)
 
   val uiState: StateFlow<RemoteUiState> =
     combine(
-        sessionManager.state,
+        sessionManager.state.map { it.copy(siriAudioLevel = 0f) },
         sessionManager.deviceStore.savedDevices,
         sessionManager.discovery.devices,
         sessionManager.deviceStore.settings,
@@ -242,26 +257,12 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun submitText() = sessionManager.submitText()
 
   fun startPairing(target: DiscoveredAppleTv) {
-    val companionPort = target.companionPort
-    if (companionPort == null) {
+    if (target.companionPort == null) {
       pairingStep.value =
         PairingStep.Failed(target, "Companion Link port not yet discovered for ${target.name}.")
       return
     }
-    viewModelScope.launch(Dispatchers.IO) {
-      cancelPairingHandle()
-      pairingStep.value = PairingStep.StartingCompanion(target)
-      runCatching { sessionManager.backend.startCompanionPairing(target.host, companionPort) }
-        .onSuccess { handle ->
-          activePairingHandle = handle
-          pairingStep.value = PairingStep.WaitingCompanionPin(target)
-        }
-        .onFailure { ex ->
-          Log.w(TAG, "Companion pairing start failed", ex)
-          pairingStep.value =
-            PairingStep.Failed(target, ex.pairingErrorMessage("Couldn't start pairing."))
-        }
-    }
+    runPairing { pairCompanion(target) }
   }
 
   fun startNowPlayingPairing(device: SavedAppleTv) {
@@ -274,84 +275,115 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
         companionPort = device.companionPort,
         airplayPort = device.airplayPort,
       )
-    viewModelScope.launch(Dispatchers.IO) {
-      cancelPairingHandle()
-      pairingStep.value = PairingStep.StartingAirPlay(target, device.companionCredentials)
-      runCatching { sessionManager.backend.startAirPlayPairing(target.host, device.airplayPort) }
-        .onSuccess { airplayHandle ->
-          activePairingHandle = airplayHandle
-          pairingStep.value = PairingStep.WaitingAirPlayPin(target, device.companionCredentials)
-        }
-        .onFailure { ex ->
-          Log.w(TAG, "AirPlay pairing start failed", ex)
-          pairingStep.value =
-            PairingStep.Failed(
-              target,
-              ex.pairingErrorMessage("Couldn't start Now Playing pairing."),
-            )
-        }
-    }
+    runPairing { pairAirPlay(target, device.companionCredentials, companionOnlyOnFailure = false) }
   }
 
   fun submitCompanionPin(pin: String) {
     val step = pairingStep.value as? PairingStep.WaitingCompanionPin ?: return
-    val handle = activePairingHandle ?: return
-    viewModelScope.launch(Dispatchers.IO) {
+    val handle = pairingHandle ?: return
+    runPairing(closeHandle = false) {
       pairingStep.value = step.copy(busy = true, error = null)
-      runCatching { handle.finish(pin.trim(), sessionManager.clientName) }
-        .onSuccess { companionCreds ->
-          activePairingHandle = null
-          val airplayPort = step.target.airplayPort ?: 7000
-          pairingStep.value = PairingStep.StartingAirPlay(step.target, companionCreds)
-          runCatching { sessionManager.backend.startAirPlayPairing(step.target.host, airplayPort) }
-            .onSuccess { airplayHandle ->
-              activePairingHandle = airplayHandle
-              pairingStep.value = PairingStep.WaitingAirPlayPin(step.target, companionCreds)
-            }
-            .onFailure { ex ->
-              Log.w(TAG, "AirPlay pairing start failed; saving Companion pairing only", ex)
-              // AirPlay pairing failed or unavailable — still save Companion pairing!
-              savePairedDevice(step.target, companionCreds, null)
-            }
-        }
-        .onFailure { ex ->
+      val companionCreds =
+        try {
+          handle.finish(pin.trim(), sessionManager.clientName)
+        } catch (ex: CancellationException) {
+          throw ex
+        } catch (ex: Exception) {
           Log.w(TAG, "Companion pairing failed", ex)
-          pairingStep.value =
-            step.copy(busy = false, error = ex.pairingErrorMessage("Pairing failed. Try again."))
+          // The Apple TV ends a pairing attempt after a wrong PIN, so start over with a new code.
+          pairingHandle = null
+          pairCompanion(step.target, error = ex.pairingErrorMessage("Pairing failed. Try again."))
+          return@runPairing
         }
+      pairingHandle = null
+      pairAirPlay(step.target, companionCreds, companionOnlyOnFailure = true)
     }
   }
 
   fun submitAirPlayPin(pin: String) {
     val step = pairingStep.value as? PairingStep.WaitingAirPlayPin ?: return
-    val handle = activePairingHandle ?: return
-    viewModelScope.launch(Dispatchers.IO) {
+    val handle = pairingHandle ?: return
+    runPairing(closeHandle = false) {
       pairingStep.value = step.copy(busy = true, error = null)
-      runCatching { handle.finish(pin.trim(), sessionManager.clientName) }
-        .onSuccess { airplayCreds ->
-          activePairingHandle = null
-          savePairedDevice(step.target, step.companionCreds, airplayCreds)
-        }
-        .onFailure { ex ->
+      val airplayCreds =
+        try {
+          handle.finish(pin.trim(), sessionManager.clientName)
+        } catch (ex: CancellationException) {
+          throw ex
+        } catch (ex: Exception) {
           Log.w(TAG, "AirPlay pairing failed", ex)
-          pairingStep.value =
-            step.copy(busy = false, error = ex.pairingErrorMessage("Pairing failed. Try again."))
+          pairingHandle = null
+          pairAirPlay(
+            step.target,
+            step.companionCreds,
+            companionOnlyOnFailure = false,
+            error = ex.pairingErrorMessage("Pairing failed. Try again."),
+          )
+          return@runPairing
         }
+      pairingHandle = null
+      savePairedDevice(step.target, step.companionCreds, airplayCreds)
     }
   }
 
   fun skipAirPlayPairing() {
     val step = pairingStep.value as? PairingStep.WaitingAirPlayPin ?: return
-    viewModelScope.launch(Dispatchers.IO) {
-      cancelPairingHandle()
-      savePairedDevice(step.target, step.companionCreds, null)
-    }
+    runPairing { savePairedDevice(step.target, step.companionCreds, null) }
   }
 
   fun cancelPairing() {
-    viewModelScope.launch(Dispatchers.IO) {
-      cancelPairingHandle()
-      pairingStep.value = PairingStep.Idle
+    runPairing { pairingStep.value = PairingStep.Idle }
+  }
+
+  /** Cancel the current pairing step and run [block] as the next one. */
+  private fun runPairing(closeHandle: Boolean = true, block: suspend () -> Unit) {
+    pairingJob?.cancel()
+    pairingJob = viewModelScope.launch {
+      if (closeHandle) closePairingHandle()
+      block()
+    }
+  }
+
+  private suspend fun pairCompanion(target: DiscoveredAppleTv, error: String? = null) {
+    val port = target.companionPort ?: return
+    pairingStep.value = PairingStep.StartingCompanion(target)
+    try {
+      pairingHandle = sessionManager.backend.startCompanionPairing(target.host, port)
+      pairingStep.value = PairingStep.WaitingCompanionPin(target, error = error)
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (ex: Exception) {
+      Log.w(TAG, "Companion pairing start failed", ex)
+      pairingStep.value =
+        PairingStep.Failed(target, ex.pairingErrorMessage("Couldn't start pairing."))
+    }
+  }
+
+  /**
+   * Start AirPlay pairing for Now Playing. When it can't start right after Companion pairing
+   * ([companionOnlyOnFailure]), save the device with Companion only rather than lose that pairing.
+   */
+  private suspend fun pairAirPlay(
+    target: DiscoveredAppleTv,
+    companionCreds: String,
+    companionOnlyOnFailure: Boolean,
+    error: String? = null,
+  ) {
+    pairingStep.value = PairingStep.StartingAirPlay(target, companionCreds)
+    try {
+      pairingHandle =
+        sessionManager.backend.startAirPlayPairing(target.host, target.airplayPort ?: 7000)
+      pairingStep.value = PairingStep.WaitingAirPlayPin(target, companionCreds, error = error)
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (ex: Exception) {
+      Log.w(TAG, "AirPlay pairing start failed", ex)
+      if (companionOnlyOnFailure) {
+        savePairedDevice(target, companionCreds, null)
+      } else {
+        pairingStep.value =
+          PairingStep.Failed(target, ex.pairingErrorMessage("Couldn't start Now Playing pairing."))
+      }
     }
   }
 
@@ -360,7 +392,7 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     companionCreds: String,
     airplayCreds: String?,
   ) {
-    val device =
+    sessionManager.deviceStore.saveDevice(
       SavedAppleTv(
         id = target.id,
         name = target.name,
@@ -370,19 +402,20 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
         airplayPort = target.airplayPort ?: 7000,
         companionCredentials = companionCreds,
         airplayCredentials = airplayCreds,
-      )
-    sessionManager.deviceStore.saveDevice(device)
+      ),
+    )
     pairingStep.value = PairingStep.Idle
     sheetState.update { it.copy(devices = false) }
   }
 
-  private suspend fun cancelPairingHandle() {
-    activePairingHandle?.let {
-      try {
-        it.cancel()
-      } catch (_: Exception) {}
-    }
-    activePairingHandle = null
+  private suspend fun closePairingHandle() {
+    val handle = pairingHandle ?: return
+    pairingHandle = null
+    try {
+      handle.cancel()
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (_: Exception) {}
   }
 
   private data class SheetFlags(

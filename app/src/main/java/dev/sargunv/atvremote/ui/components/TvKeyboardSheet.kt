@@ -48,12 +48,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +87,33 @@ private class TvAutofillEditText(context: Context) : EditText(context) {
   }
 }
 
+/**
+ * Bookkeeping shared by the [EditText]'s [TextWatcher], the [AndroidView] update, and the buttons.
+ * Plain fields rather than snapshot state because the watcher is created once and only reads them
+ * on the main thread.
+ */
+private class FieldSyncState {
+  /** The session the field was last synced for. */
+  var sessionId: String? = null
+  /** The text the Apple TV and the field last agreed on. */
+  var lastSynced = ""
+  var suppressWatcher = false
+  /** Whether the last live session was secure, kept so a closing password field stays masked. */
+  var lastSecure = false
+
+  /** Sets the field's text without echoing it back to the Apple TV. */
+  fun setTextSilently(view: EditText, text: String) {
+    suppressWatcher = true
+    try {
+      view.setText(text)
+      view.setSelection(text.length)
+      lastSynced = text
+    } finally {
+      suppressWatcher = false
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TvKeyboardBottomSheet(
@@ -99,17 +125,12 @@ fun TvKeyboardBottomSheet(
   onClearText: () -> Unit,
   onSubmit: () -> Unit,
 ) {
-  val sheetState =
-    rememberBottomSheetState(
-      initialValue = SheetValue.Hidden,
-      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
   var fieldFocused by remember { mutableStateOf(false) }
   val isWindowFocused = LocalWindowInfo.current.isWindowFocused
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
+    sheetState = rememberExpandedSheetState(),
     modifier = Modifier.statusBarsPadding(),
     contentWindowInsets = {
       if (fieldFocused && isWindowFocused) {
@@ -151,26 +172,14 @@ fun TvKeyboardContent(
 
   var passwordVisible by remember(session?.sessionUuidHex) { mutableStateOf(false) }
   var editTextRef by remember { mutableStateOf<TvAutofillEditText?>(null) }
-  var lastSyncedText by remember(session?.sessionUuidHex) { mutableStateOf(session?.text ?: "") }
-  var suppressWatcher by remember { mutableStateOf(false) }
-  // Latch secure state across session -> null transition so passwords never flash unmasked on
-  // dismiss.
-  var latchedSecure by remember { mutableStateOf(session?.isSecure == true) }
-  if (session != null) {
-    latchedSecure = session.isSecure
-  }
+  val sync = remember { FieldSyncState() }
 
-  DisposableEffect(Unit) {
-    onDispose {
-      editTextRef?.let { et ->
-        suppressWatcher = true
-        et.setText("")
-        suppressWatcher = false
-      }
-    }
-  }
+  DisposableEffect(Unit) { onDispose { editTextRef?.let { sync.setTextSilently(it, "") } } }
 
-  val isSecure = if (session != null) session.isSecure else latchedSecure
+  // Keep the secure state across the session -> null transition so passwords never flash unmasked
+  // on dismiss.
+  val isSecure = session?.isSecure ?: sync.lastSecure
+  SideEffect { if (session != null) sync.lastSecure = session.isSecure }
   val fieldLabel =
     when {
       !session?.prompt.isNullOrBlank() -> session.prompt
@@ -285,11 +294,11 @@ fun TvKeyboardContent(
                   ) = Unit
 
                   override fun afterTextChanged(editable: Editable?) {
-                    if (suppressWatcher) return
+                    if (sync.suppressWatcher) return
                     val next = editable?.toString().orEmpty()
-                    val prev = lastSyncedText
+                    val prev = sync.lastSynced
                     if (next == prev) return
-                    lastSyncedText = next
+                    sync.lastSynced = next
 
                     when {
                       next.isEmpty() -> onClearText()
@@ -345,13 +354,15 @@ fun TvKeyboardContent(
             // never flash unmasked on screen.
             val remoteText = session?.text.orEmpty()
             if (session == null) {
-              if (view.text.isNotEmpty()) {
-                suppressWatcher = true
-                lastSyncedText = ""
-                view.setText("")
-                suppressWatcher = false
-              }
+              if (view.text.isNotEmpty()) sync.setTextSilently(view, "")
             } else {
+              // A new session starts from whatever the field shows, so the sync below decides
+              // whether the Apple TV's text replaces it.
+              if (session.sessionUuidHex != sync.sessionId) {
+                sync.sessionId = session.sessionUuidHex
+                sync.lastSynced = view.text.toString()
+              }
+
               val desiredInputType = mapInputType(session, passwordVisible)
               if (view.inputType != desiredInputType) {
                 val sel = view.selectionEnd
@@ -363,12 +374,8 @@ fun TvKeyboardContent(
                 mapImeAction(session.returnKeyType) or EditorInfo.IME_FLAG_NO_EXTRACT_UI
 
               // Sync remote updates from Apple TV without fighting the user's cursor.
-              if (remoteText != lastSyncedText && remoteText != view.text.toString()) {
-                suppressWatcher = true
-                lastSyncedText = remoteText
-                view.setText(remoteText)
-                view.setSelection(remoteText.length)
-                suppressWatcher = false
+              if (remoteText != sync.lastSynced && remoteText != view.text.toString()) {
+                sync.setTextSilently(view, remoteText)
               }
             }
           },
@@ -387,12 +394,7 @@ fun TvKeyboardContent(
 
         IconButton(
           onClick = {
-            editTextRef?.let { et ->
-              suppressWatcher = true
-              et.setText("")
-              lastSyncedText = ""
-              suppressWatcher = false
-            }
+            editTextRef?.let { sync.setTextSilently(it, "") }
             onClearText()
           },
         ) {
@@ -426,14 +428,7 @@ fun TvKeyboardContent(
           val cm = context.getSystemService(ClipboardManager::class.java)
           val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
           if (!clip.isNullOrEmpty()) {
-            editTextRef?.let { et ->
-              val updated = et.text.toString() + clip
-              suppressWatcher = true
-              et.setText(updated)
-              et.setSelection(updated.length)
-              lastSyncedText = updated
-              suppressWatcher = false
-            }
+            editTextRef?.let { et -> sync.setTextSilently(et, et.text.toString() + clip) }
             onInsertText(clip)
           }
         },
@@ -449,14 +444,7 @@ fun TvKeyboardContent(
         onClick = {
           editTextRef?.let { et ->
             val current = et.text.toString()
-            if (current.isNotEmpty()) {
-              val next = current.dropLast(1)
-              suppressWatcher = true
-              et.setText(next)
-              et.setSelection(next.length)
-              lastSyncedText = next
-              suppressWatcher = false
-            }
+            if (current.isNotEmpty()) sync.setTextSilently(et, current.dropLast(1))
           }
           onDeleteBackward(1)
         },

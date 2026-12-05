@@ -1,6 +1,5 @@
 package dev.sargunv.atvremote.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -40,13 +39,10 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,14 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.NowPlayingState
 import dev.sargunv.atvremote.data.PlaybackState
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -73,22 +67,8 @@ fun NowPlayingCompactCard(
   onTogglePlayPause: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val artworkBitmap =
-    remember(nowPlaying.artworkBytes) {
-      nowPlaying.artworkBytes?.let { bytes ->
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-          .getOrNull()
-      }
-    }
-
-  var liveElapsed by remember(nowPlaying) { mutableDoubleStateOf(nowPlaying.elapsedSecs ?: 0.0) }
-  LaunchedEffect(nowPlaying) {
-    while (true) {
-      liveElapsed = nowPlaying.interpolatedElapsedSecs() ?: 0.0
-      if (nowPlaying.state != PlaybackState.Playing) break
-      delay(500)
-    }
-  }
+  val artworkBitmap = rememberDecodedImage(nowPlaying.artworkBytes)
+  val liveElapsed = rememberLiveElapsed(nowPlaying)
 
   val progress =
     nowPlaying.durationSecs
@@ -196,14 +176,9 @@ fun NowPlayingDetailSheet(
   onSeekTo: (Double) -> Unit,
   onSetVolume: (Float) -> Unit,
 ) {
-  val sheetState =
-    rememberBottomSheetState(
-      initialValue = SheetValue.Hidden,
-      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
   ModalBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
+    sheetState = rememberExpandedSheetState(),
     modifier = Modifier.statusBarsPadding(),
     contentWindowInsets = { WindowInsets.navigationBars },
   ) {
@@ -237,27 +212,12 @@ fun NowPlayingDetailContent(
   onSetVolume: (Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val artworkBitmap =
-    remember(nowPlaying.artworkBytes) {
-      nowPlaying.artworkBytes?.let { bytes ->
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-          .getOrNull()
-      }
-    }
-
-  var liveElapsed by remember(nowPlaying) { mutableDoubleStateOf(nowPlaying.elapsedSecs ?: 0.0) }
+  val artworkBitmap = rememberDecodedImage(nowPlaying.artworkBytes)
+  // After a scrub, show the target position until the Apple TV reports its new state.
+  var seekOffset by remember(nowPlaying) { mutableDoubleStateOf(0.0) }
+  val liveElapsed = rememberLiveElapsed(nowPlaying) + seekOffset
   var isDragging by remember { mutableStateOf(false) }
   var dragProgress by remember { mutableFloatStateOf(0f) }
-
-  LaunchedEffect(nowPlaying) {
-    while (true) {
-      if (!isDragging) {
-        liveElapsed = nowPlaying.interpolatedElapsedSecs() ?: 0.0
-      }
-      if (nowPlaying.state != PlaybackState.Playing) break
-      delay(500)
-    }
-  }
 
   Column(
     modifier = modifier.fillMaxWidth(),
@@ -331,7 +291,9 @@ fun NowPlayingDetailContent(
           },
           onValueChangeFinished = {
             isDragging = false
-            onSeekTo(dragProgress * duration)
+            val target = dragProgress * duration
+            seekOffset += target - liveElapsed
+            onSeekTo(target)
           },
           modifier = Modifier.fillMaxWidth(),
         )

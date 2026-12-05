@@ -66,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ import dev.sargunv.atvremote.data.ConnectionState
 import dev.sargunv.atvremote.data.PlaybackState
 import dev.sargunv.atvremote.data.PowerState
 import dev.sargunv.atvremote.data.RemoteButton
+import dev.sargunv.atvremote.data.TouchPhase
 import dev.sargunv.atvremote.ui.components.AppsAndProfilesSheet
 import dev.sargunv.atvremote.ui.components.DeviceAndPairingSheet
 import dev.sargunv.atvremote.ui.components.NavigationPad
@@ -98,12 +100,21 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun RemoteScreen(viewModel: RemoteViewModel) {
+  // Measure the whole screen so the first frame after a fold or rotation already picks the right
+  // layout. 712dp is the 680dp two-pane threshold plus the content's 16dp side gutters.
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    RemoteScreenContent(viewModel = viewModel, isWideLayout = maxWidth >= 712.dp)
+  }
+}
+
+@Composable
+private fun RemoteScreenContent(viewModel: RemoteViewModel, isWideLayout: Boolean) {
   val ui by viewModel.uiState.collectAsStateWithLifecycle()
+  // Collected separately and read only by the Siri indicators, which update with every packet.
+  val siriAudioLevel = viewModel.siriAudioLevel.collectAsStateWithLifecycle()
   val session = ui.session
   val connected = session.connectionState == ConnectionState.Connected
   val view = LocalView.current
-
-  var isWideLayout by remember { mutableStateOf(false) }
 
   val anyModalSheetOpen =
     ui.showDeviceSheet ||
@@ -155,11 +166,33 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       )
     },
   ) { innerPadding ->
-    BoxWithConstraints(
+    Box(
       modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
     ) {
-      val isWide = maxWidth >= 680.dp
-      isWideLayout = isWide
+      val primaryPane =
+        @Composable { showCompactNowPlaying: Boolean, modifier: Modifier ->
+          RemotePrimaryPane(
+            ui = ui,
+            connected = connected,
+            siriAudioLevel = { siriAudioLevel.value },
+            showCompactNowPlaying = showCompactNowPlaying,
+            onReconnect = viewModel::reconnect,
+            onOpenNowPlaying = viewModel::openNowPlayingSheet,
+            onTouch = viewModel::touch,
+            onClick = viewModel::click,
+            onPressButton = viewModel::pressButton,
+            onOpenControlCenter = viewModel::openControlCenter,
+            onStartSiri = viewModel::startSiri,
+            onStopSiri = viewModel::stopSiri,
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onSkipBackward = viewModel::skipBackward,
+            onSkipForward = viewModel::skipForward,
+            onVolumeDown = viewModel::volumeDown,
+            onVolumeUp = viewModel::volumeUp,
+            onSetVolume = viewModel::setVolume,
+            modifier = modifier,
+          )
+        }
 
       if (session.activeDevice == null) {
         EmptyStateOnboarding(
@@ -167,19 +200,13 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
           onOpenDevices = viewModel::openDeviceSheet,
           modifier = Modifier.fillMaxSize(),
         )
-      } else if (isWide) {
+      } else if (isWideLayout) {
         // Two-pane layout for unfolded foldables (e.g. Galaxy Z Fold) & tablets.
         Row(
           modifier = Modifier.fillMaxSize().padding(bottom = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-          RemotePrimaryPane(
-            ui = ui,
-            connected = connected,
-            viewModel = viewModel,
-            showCompactNowPlaying = false,
-            modifier = Modifier.weight(1f).fillMaxHeight(),
-          )
+          primaryPane(false, Modifier.weight(1f).fillMaxHeight())
           Surface(
             shape = RoundedCornerShape(32.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -217,13 +244,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
           }
         }
       } else {
-        RemotePrimaryPane(
-          ui = ui,
-          connected = connected,
-          viewModel = viewModel,
-          showCompactNowPlaying = true,
-          modifier = Modifier.fillMaxSize().padding(bottom = 14.dp),
-        )
+        primaryPane(true, Modifier.fillMaxSize().padding(bottom = 14.dp))
       }
     }
   }
@@ -322,8 +343,22 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
 private fun RemotePrimaryPane(
   ui: RemoteUiState,
   connected: Boolean,
-  viewModel: RemoteViewModel,
+  siriAudioLevel: () -> Float,
   showCompactNowPlaying: Boolean,
+  onReconnect: () -> Unit,
+  onOpenNowPlaying: () -> Unit,
+  onTouch: (x: Int, y: Int, phase: TouchPhase, timestampNs: Long?) -> Unit,
+  onClick: () -> Unit,
+  onPressButton: (RemoteButton, holdMs: Long) -> Unit,
+  onOpenControlCenter: () -> Unit,
+  onStartSiri: () -> Unit,
+  onStopSiri: () -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onSkipBackward: () -> Unit,
+  onSkipForward: () -> Unit,
+  onVolumeDown: () -> Unit,
+  onVolumeUp: () -> Unit,
+  onSetVolume: (Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val session = ui.session
@@ -384,7 +419,7 @@ private fun RemotePrimaryPane(
             modifier = Modifier.weight(1f),
           )
           FilledTonalIconButton(
-            onClick = viewModel::reconnect,
+            onClick = onReconnect,
             modifier = Modifier.size(34.dp),
           ) {
             Icon(
@@ -401,10 +436,10 @@ private fun RemotePrimaryPane(
     if (showCompactNowPlaying && session.nowPlaying.hasContent) {
       NowPlayingCompactCard(
         nowPlaying = session.nowPlaying,
-        onExpand = viewModel::openNowPlayingSheet,
+        onExpand = onOpenNowPlaying,
         onTogglePlayPause = {
           tapHaptic()
-          viewModel.togglePlayPause()
+          onTogglePlayPause()
         },
       )
     }
@@ -415,9 +450,9 @@ private fun RemotePrimaryPane(
       NavigationPad(
         enabled = connected,
         hapticsEnabled = haptics,
-        onTouch = viewModel::touch,
-        onClick = viewModel::click,
-        onButton = viewModel::pressButton,
+        onTouch = onTouch,
+        onClick = onClick,
+        onButton = onPressButton,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -428,7 +463,7 @@ private fun RemotePrimaryPane(
         modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
       ) {
         if (session.siriListening) {
-          SiriListeningBanner(audioLevel = session.siriAudioLevel)
+          SiriListeningBanner(audioLevel = siriAudioLevel)
         } else {
           Surface(
             shape = CircleShape,
@@ -463,11 +498,11 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.pressButton(RemoteButton.Menu)
+          onPressButton(RemoteButton.Menu, 30L)
         },
         onLongClick = {
           tapHaptic(long = true)
-          viewModel.pressButton(RemoteButton.Menu, holdMs = 800L)
+          onPressButton(RemoteButton.Menu, 800L)
         },
         modifier = Modifier.weight(1f),
       )
@@ -477,28 +512,28 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.pressButton(RemoteButton.Home)
+          onPressButton(RemoteButton.Home, 30L)
         },
         onLongClick = {
           tapHaptic(long = true)
-          viewModel.openControlCenter()
+          onOpenControlCenter()
         },
         modifier = Modifier.weight(1f),
       )
       SiriPushToTalkPill(
         enabled = connected,
         listening = session.siriListening,
-        audioLevel = session.siriAudioLevel,
+        audioLevel = siriAudioLevel,
         hasMicPermission = hasMicPermission,
         onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
         onStartSiri = {
           showSiriHoldHint = false
           tapHaptic(long = true)
-          viewModel.startSiri()
+          onStartSiri()
         },
         onStopSiri = { heldMs ->
           tapHaptic()
-          viewModel.stopSiri()
+          onStopSiri()
           if (heldMs < 240L) {
             showSiriHoldHint = true
           }
@@ -520,7 +555,7 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.skipBackward()
+          onSkipBackward()
         },
         modifier = Modifier.weight(1f),
       )
@@ -539,7 +574,7 @@ private fun RemotePrimaryPane(
             .clip(if (isPlaying) RoundedCornerShape(22.dp) else RoundedCornerShape(32.dp))
             .clickable(enabled = connected) {
               tapHaptic()
-              viewModel.togglePlayPause()
+              onTogglePlayPause()
             },
       ) {
         Box(contentAlignment = Alignment.Center) {
@@ -557,13 +592,28 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.skipForward()
+          onSkipForward()
         },
         modifier = Modifier.weight(1f),
       )
     }
 
-    // Row 3: Volume controls (Vol −, Mute or Slider, Vol +)
+    // Row 3: Volume controls (Vol −, Mute or Slider, Vol +, then Mute after a slider)
+    val sliderVolume = session.volumeLevel?.takeIf { session.supportsAbsoluteVolume }
+    val mutePill =
+      @Composable { pillModifier: Modifier ->
+        RemoteActionPill(
+          icon = Icons.AutoMirrored.Rounded.VolumeOff,
+          label = null,
+          contentDescription = "Mute",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            onPressButton(RemoteButton.Mute, 30L)
+          },
+          modifier = pillModifier,
+        )
+      }
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -576,36 +626,26 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.volumeDown()
+          onVolumeDown()
         },
         modifier = Modifier.weight(1f),
       )
 
-      if (session.supportsAbsoluteVolume && session.volumeLevel != null) {
+      if (sliderVolume != null) {
         Surface(
           shape = RoundedCornerShape(22.dp),
           color = MaterialTheme.colorScheme.surfaceContainerHigh,
           modifier = Modifier.weight(1.7f).height(56.dp),
         ) {
           Slider(
-            value = session.volumeLevel,
-            onValueChange = viewModel::setVolume,
+            value = sliderVolume,
+            onValueChange = onSetVolume,
             enabled = connected,
             modifier = Modifier.padding(horizontal = 12.dp),
           )
         }
       } else {
-        RemoteActionPill(
-          icon = Icons.AutoMirrored.Rounded.VolumeOff,
-          label = null,
-          contentDescription = "Mute",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.pressButton(RemoteButton.Mute)
-          },
-          modifier = Modifier.weight(1f),
-        )
+        mutePill(Modifier.weight(1f))
       }
 
       RemoteActionPill(
@@ -615,23 +655,13 @@ private fun RemotePrimaryPane(
         enabled = connected,
         onClick = {
           tapHaptic()
-          viewModel.volumeUp()
+          onVolumeUp()
         },
         modifier = Modifier.weight(1f),
       )
 
-      if (session.supportsAbsoluteVolume && session.volumeLevel != null) {
-        RemoteActionPill(
-          icon = Icons.AutoMirrored.Rounded.VolumeOff,
-          label = null,
-          contentDescription = "Mute",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.pressButton(RemoteButton.Mute)
-          },
-          modifier = Modifier.weight(0.85f),
-        )
+      if (sliderVolume != null) {
+        mutePill(Modifier.weight(0.85f))
       }
     }
   }
@@ -786,9 +816,9 @@ private fun RemoteActionPill(
 }
 
 @Composable
-private fun SiriListeningBanner(audioLevel: Float) {
+private fun SiriListeningBanner(audioLevel: () -> Float) {
   // Boost quiet RMS levels visually so normal speaking clearly animates the waveform bars.
-  val boosted = (audioLevel * 4.5f).coerceIn(0f, 1f)
+  val boosted = (audioLevel() * 4.5f).coerceIn(0f, 1f)
   val barWeights = listOf(0.55f, 0.85f, 1.0f, 0.85f, 0.55f)
 
   Surface(
@@ -832,7 +862,7 @@ private fun SiriListeningBanner(audioLevel: Float) {
 private fun SiriPushToTalkPill(
   enabled: Boolean,
   listening: Boolean,
-  audioLevel: Float,
+  audioLevel: () -> Float,
   hasMicPermission: Boolean,
   onRequestMicPermission: () -> Unit,
   onStartSiri: () -> Unit,
@@ -840,12 +870,15 @@ private fun SiriPushToTalkPill(
   modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(28.dp)
+  val currentOnRequestMicPermission by rememberUpdatedState(onRequestMicPermission)
+  val currentOnStartSiri by rememberUpdatedState(onStartSiri)
+  val currentOnStopSiri by rememberUpdatedState(onStopSiri)
   val targetBg =
     when {
       !enabled -> MaterialTheme.colorScheme.surfaceContainerLow
       listening ->
         MaterialTheme.colorScheme.primary.copy(
-          alpha = (0.82f + audioLevel * 0.18f).coerceIn(0.82f, 1f),
+          alpha = (0.82f + audioLevel() * 0.18f).coerceIn(0.82f, 1f),
         )
       else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
@@ -872,17 +905,17 @@ private fun SiriPushToTalkPill(
             val down = awaitFirstDown(requireUnconsumed = false)
             if (!hasMicPermission) {
               waitForUpOrCancellation()
-              onRequestMicPermission()
+              currentOnRequestMicPermission()
               return@awaitEachGesture
             }
             val startMs = down.uptimeMillis
-            onStartSiri()
+            currentOnStartSiri()
             var endMs = startMs
             try {
               val up = waitForUpOrCancellation()
               endMs = up?.uptimeMillis ?: android.os.SystemClock.uptimeMillis()
             } finally {
-              onStopSiri((endMs - startMs).coerceAtLeast(0L))
+              currentOnStopSiri((endMs - startMs).coerceAtLeast(0L))
             }
           }
         },
@@ -933,8 +966,7 @@ private fun EmptyStateOnboarding(
       text =
         if (discoveredCount > 0)
           "Found $discoveredCount Apple TV${if (discoveredCount == 1) "" else "s"} on your Wi-Fi. Pair once with a 4-digit PIN for remote control, trackpad, Now Playing, and password manager autofill."
-        else
-          "Connect to the same Wi-Fi as your Apple TV to pair with a 4-digit PIN or import existing credentials.",
+        else "Connect to the same Wi-Fi as your Apple TV to pair with a 4-digit PIN.",
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

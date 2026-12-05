@@ -1,6 +1,5 @@
 package dev.sargunv.atvremote.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -77,18 +76,15 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,8 +92,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -107,8 +101,6 @@ import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.AppEntry
 import dev.sargunv.atvremote.data.UpNextEntry
 import dev.sargunv.atvremote.data.UserAccountEntry
-import kotlin.math.abs
-import kotlinx.coroutines.launch
 
 @OptIn(
   ExperimentalMaterial3Api::class,
@@ -133,21 +125,8 @@ fun AppsAndProfilesSheet(
   onRefreshApps: () -> Unit,
   onRefreshUpNext: (Boolean) -> Unit,
 ) {
-  val sheetState =
-    rememberBottomSheetState(
-      initialValue = SheetValue.Hidden,
-      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-  val scope = rememberCoroutineScope()
-  val dismissAnimated: () -> Unit = {
-    scope
-      .launch { sheetState.hide() }
-      .invokeOnCompletion {
-        if (!sheetState.isVisible) {
-          onDismiss()
-        }
-      }
-  }
+  val sheetState = rememberExpandedSheetState()
+  val dismissAnimated = rememberAnimatedDismiss(sheetState, onDismiss)
   var selectedTab by remember { mutableIntStateOf(0) }
   var query by remember { mutableStateOf("") }
   var searchFocused by remember { mutableStateOf(false) }
@@ -366,13 +345,7 @@ private fun AppsTabContent(
   }
 
   if (filteredApps.isEmpty() && accounts.isEmpty()) {
-    Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-      Text(
-        text = if (apps.isEmpty()) "No apps reported yet" else "No matching apps",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
+    NoAppsMessage(noAppsReported = apps.isEmpty(), modifier = modifier.padding(24.dp))
     return
   }
 
@@ -413,16 +386,10 @@ private fun AppsTabContent(
 
     if (filteredApps.isEmpty()) {
       item(key = "no-apps", span = { GridItemSpan(maxLineSpan) }) {
-        Box(
+        NoAppsMessage(
+          noAppsReported = apps.isEmpty(),
           modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = if (apps.isEmpty()) "No apps reported yet" else "No matching apps",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
+        )
       }
     } else {
       items(filteredApps, key = { it.bundleId }) { app ->
@@ -433,6 +400,17 @@ private fun AppsTabContent(
         )
       }
     }
+  }
+}
+
+@Composable
+private fun NoAppsMessage(noAppsReported: Boolean, modifier: Modifier = Modifier) {
+  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Text(
+      text = if (noAppsReported) "No apps reported yet" else "No matching apps",
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
   }
 }
 
@@ -507,13 +485,7 @@ private fun UpNextRow(
   onMarkWatched: () -> Unit,
   onRemove: () -> Unit,
 ) {
-  val bitmap: ImageBitmap? =
-    remember(artworkBytes) {
-      artworkBytes?.let { bytes ->
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-          .getOrNull()
-      }
-    }
+  val bitmap = rememberDecodedImage(artworkBytes)
 
   Surface(
     shape = RoundedCornerShape(20.dp),
@@ -589,13 +561,7 @@ private fun UpNextRow(
 
 @Composable
 private fun AppTile(app: AppEntry, iconBytes: ByteArray?, onClick: () -> Unit) {
-  val decodedIcon: ImageBitmap? =
-    remember(iconBytes) {
-      iconBytes?.let { bytes ->
-        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-          .getOrNull()
-      }
-    }
+  val decodedIcon = rememberDecodedImage(iconBytes)
   val appleStyle = remember(app.bundleId) { appleBuiltInAppStyle(app.bundleId) }
   val accent = remember(app.bundleId) { appAccentColor(app.bundleId) }
   val initials =
@@ -746,4 +712,4 @@ private val AppBadgePalette =
   )
 
 private fun appAccentColor(bundleId: String): Color =
-  AppBadgePalette[abs(bundleId.hashCode()) % AppBadgePalette.size]
+  AppBadgePalette[bundleId.hashCode().mod(AppBadgePalette.size)]
