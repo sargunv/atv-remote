@@ -9,8 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,17 +74,32 @@ class AtvSessionManager(
   private val _state = MutableStateFlow(ActiveSessionSnapshot())
   val state: StateFlow<ActiveSessionSnapshot> = _state.asStateFlow()
 
-  private var companion: CompanionSession? = null
-  /** [companion] paired with the saved device ID it's connected to, read and written as one. */
-  @Volatile private var companionOwner: Pair<String, CompanionSession>? = null
-  private var airplay: AirPlaySession? = null
-  private var connectJob: Job? = null
-  private var companionEventsJob: Job? = null
-  private var airplayEventsJob: Job? = null
+  /**
+   * The live connection to one Apple TV. Published as a single object so a caller never pairs a
+   * session with the wrong device while the selection changes.
+   */
+  private class LiveSession(val deviceId: String, val companion: CompanionSession) {
+    @Volatile var airplay: AirPlaySession? = null
+  }
+
+  /**
+   * A request to connect to [device], or to disconnect when it's null. [attempt] makes repeat
+   * requests distinct.
+   */
+  private data class ConnectRequest(val device: SavedAppleTv?, val attempt: Long)
+
+  private val connectRequests = MutableStateFlow<ConnectRequest?>(null)
+  private val session = MutableStateFlow<LiveSession?>(null)
+  private val companion: CompanionSession?
+    get() = session.value?.companion
+
+  private val airplay: AirPlaySession?
+    get() = session.value?.airplay
+
   private var siriJob: Job? = null
   private var siriReleaseSignal: CompletableDeferred<Unit>? = null
   private var siriEndpointSignal: CompletableDeferred<Unit>? = null
-  private var hasAirPlayNowPlaying = false
+  @Volatile private var hasAirPlayNowPlaying = false
   private var lastConnectedId: String? = null
   private val siriVoiceStreamer = SiriVoiceStreamer()
 
@@ -97,6 +114,7 @@ class AtvSessionManager(
   init {
     discovery.start()
     startTouchDispatcher()
+    runConnections()
     observeSelection()
   }
 
@@ -111,6 +129,28 @@ class AtvSessionManager(
         } catch (_: Exception) {}
       }
     }
+  }
+
+  /**
+   * Runs one connection at a time. `collectLatest` cancels the current session and waits for it to
+   * finish closing before the next request starts, so attempts never overlap.
+   */
+  private fun runConnections() {
+    scope.launch {
+      connectRequests.collectLatest { request ->
+        val device = request?.device
+        when {
+          request == null -> Unit
+          device == null ->
+            _state.update { ActiveSessionSnapshot(isAppInForeground = it.isAppInForeground) }
+          else -> runSession(device)
+        }
+      }
+    }
+  }
+
+  private fun requestConnect(device: SavedAppleTv?) {
+    connectRequests.update { ConnectRequest(device, (it?.attempt ?: 0L) + 1L) }
   }
 
   private fun observeSelection() {
@@ -132,9 +172,8 @@ class AtvSessionManager(
         }
         .collectLatest { (selected, live) ->
           if (selected == null) {
-            disconnectInternal()
-            _state.value = ActiveSessionSnapshot(isAppInForeground = _state.value.isAppInForeground)
             lastConnectedId = null
+            requestConnect(null)
             return@collectLatest
           }
 
@@ -159,21 +198,19 @@ class AtvSessionManager(
           _state.update { it.copy(activeDevice = resolved) }
 
           val currentConn = _state.value.connectionState
+          val sameDevice = lastConnectedId == resolved.id
           val shouldConnect =
-            lastConnectedId != resolved.id ||
+            !sameDevice ||
               airplayNewlyAdded ||
               currentConn == ConnectionState.Disconnected ||
               (currentConn == ConnectionState.Error &&
                 live?.companionPort != null &&
                 live.companionPort != selected.companionPort)
 
-          // A different device supersedes an in-flight connection; the same one doesn't restart it.
-          if (
-            shouldConnect &&
-              (currentConn != ConnectionState.Connecting || lastConnectedId != resolved.id)
-          ) {
+          // A different device replaces an in-flight attempt; the same one doesn't restart it.
+          if (shouldConnect && (!sameDevice || currentConn != ConnectionState.Connecting)) {
             lastConnectedId = resolved.id
-            connectTo(resolved)
+            requestConnect(resolved)
           }
         }
     }
@@ -185,98 +222,52 @@ class AtvSessionManager(
 
   fun reconnect() {
     val dev = _state.value.activeDevice ?: return
-    connectTo(dev)
+    requestConnect(dev)
   }
 
-  private fun connectTo(device: SavedAppleTv) {
-    val previous = connectJob
-    connectJob = scope.launch {
-      // Let a superseded attempt finish unwinding so it can't clear this attempt's session.
-      previous?.cancelAndJoin()
-      disconnectInternal()
+  /** Connect to [initial], reconnecting after drops until a new request cancels this session. */
+  private suspend fun runSession(initial: SavedAppleTv) {
+    var device = initial
+    while (connectAndServe(device)) {
+      delay(RECONNECT_DELAY_MS)
+      device = _state.value.activeDevice?.takeIf { it.id == device.id } ?: device
+    }
+  }
+
+  /**
+   * Connect to [device] and serve its events until it disconnects. Returns true after a drop (worth
+   * retrying) and false when the connection couldn't be made. Everything opened here is closed
+   * here, so a cancelled session can't touch the next one.
+   */
+  private suspend fun connectAndServe(device: SavedAppleTv): Boolean {
+    _state.update {
+      it.copy(
+        activeDevice = device,
+        connectionState = ConnectionState.Connecting,
+        connectionError = null,
+      )
+    }
+
+    val port = resolveCompanionPort(device)
+    if (port == null) {
       _state.update {
         it.copy(
-          activeDevice = device,
-          connectionState = ConnectionState.Connecting,
-          connectionError = null,
+          connectionState = ConnectionState.Error,
+          connectionError =
+            "Apple TV port not found via mDNS yet. Make sure both devices are on the same Wi-Fi.",
         )
       }
+      return false
+    }
 
-      // Wait briefly for mDNS if we don't yet know the ephemeral Companion port.
-      var port = device.companionPort
-      if (port == null) {
-        repeat(10) {
-          delay(300)
-          val found =
-            discovery.devices.value.firstOrNull {
-              it.host == device.host || it.name.equals(device.name, ignoreCase = true)
-            }
-          if (found?.companionPort != null) {
-            port = found.companionPort
-            return@repeat
-          }
-        }
-      }
-
-      val resolvedPort = port
-      if (resolvedPort == null) {
-        _state.update {
-          it.copy(
-            connectionState = ConnectionState.Error,
-            connectionError = APPLE_TV_NOT_FOUND_MESSAGE,
-          )
-        }
-        return@launch
-      }
-
+    val comp =
       try {
-        val comp =
-          backend.connectCompanion(
-            host = device.host,
-            port = resolvedPort,
-            credentials = device.companionCredentials,
-            clientName = clientName,
-          )
-        companion = comp
-        companionOwner = device.id to comp
-
-        val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
-        val initialText = runCatching { comp.currentTextInput() }.getOrNull()
-        val initialCompanionNp = runCatching { comp.fetchNowPlayingInfo() }.getOrNull()
-        val initialGuideSupported = runCatching { comp.fetchSupportedActions() }.getOrDefault(false)
-        val initialRemoteInfo = runCatching { comp.fetchSiriRemoteInfo() }.getOrNull()
-
-        _state.update { current ->
-          val mergedNp =
-            if (!hasAirPlayNowPlaying && initialCompanionNp != null) {
-              initialCompanionNp.toFallbackNowPlayingState(current.nowPlaying)
-            } else {
-              current.nowPlaying
-            }
-          current.copy(
-            connectionState = ConnectionState.Connected,
-            connectionError = null,
-            powerState = initialPower,
-            textInput = initialText,
-            nowPlaying = mergedNp,
-            // Absolute volume slider is gated strictly by MRP VolumeCapabilities (HomePod /
-            // AirPlay speakers), never by Companion _iMC (which reports true for relative-only
-            // HDMI-CEC TVs where SetVolume is a no-op).
-            supportsAbsoluteVolume = false,
-            volumeLevel = null,
-            guideSupported = initialGuideSupported,
-            siriRemoteInfo = initialRemoteInfo,
-          )
-        }
-
-        if (device.companionPort != resolvedPort) {
-          try {
-            deviceStore.saveDevice(device.copy(companionPort = resolvedPort))
-          } catch (_: Exception) {}
-        }
-
-        listenToCompanionEvents(comp, device)
-        refreshAppsAndAccounts()
+        backend.connectCompanion(
+          host = device.host,
+          port = port,
+          credentials = device.companionCredentials,
+          clientName = clientName,
+        )
       } catch (ex: CancellationException) {
         throw ex
       } catch (ex: Exception) {
@@ -284,129 +275,192 @@ class AtvSessionManager(
         _state.update {
           it.copy(
             connectionState = ConnectionState.Error,
-            connectionError = ex.connectionErrorMessage(),
+            connectionError = ex.message ?: "Failed to connect to Apple TV",
           )
         }
-        return@launch
+        return false
       }
 
-      // Connect AirPlay 2 / MRP in parallel for live Now Playing + artwork + absolute volume.
-      val airplayCreds = device.airplayCredentials
-      if (!airplayCreds.isNullOrBlank()) {
-        launch {
+    val live = LiveSession(device.id, comp)
+    session.value = live
+    try {
+      coroutineScope {
+        publishInitialCompanionState(comp)
+
+        if (device.companionPort != port) {
           try {
-            val ap =
-              backend.connectAirPlay(
-                host = device.host,
-                port = device.airplayPort,
-                credentials = airplayCreds,
-                clientName = clientName,
-              )
-            airplay = ap
-            airplayEventsJob?.cancel()
-            airplayEventsJob = scope.launch {
-              ap.nowPlaying.collect { np ->
-                hasAirPlayNowPlaying = true
-                _state.update {
-                  it.copy(
-                    nowPlaying = np,
-                    supportsAbsoluteVolume = np.supportsAbsoluteVolume,
-                    volumeLevel = if (np.supportsAbsoluteVolume) np.volumeLevel else null,
-                  )
-                }
-              }
-            }
+            deviceStore.saveDevice(device.copy(companionPort = port))
+          } catch (_: Exception) {}
+        }
+        refreshAppsAndAccounts()
+
+        // AirPlay 2 / MRP runs alongside for live Now Playing + artwork + absolute volume.
+        val airplayJob =
+          device.airplayCredentials
+            ?.takeIf { it.isNotBlank() }
+            ?.let { creds -> launch { runAirPlay(live, device, creds) } }
+
+        val reason =
+          try {
+            comp.events
+              .onEach(::handleCompanionEvent)
+              .firstOrNull { it is CompanionSessionEvent.Disconnected }
+              ?.let { (it as CompanionSessionEvent.Disconnected).reason }
           } catch (ex: CancellationException) {
             throw ex
           } catch (ex: Exception) {
-            Log.w(TAG, "AirPlay/MRP connect failed (non-fatal)", ex)
+            ex.message
           }
+        airplayJob?.cancel()
+
+        Log.w(TAG, "Companion disconnected: $reason")
+        _state.update {
+          it.copy(
+            connectionState = ConnectionState.Disconnected,
+            connectionError = reason ?: "Apple TV disconnected",
+            textInput = null,
+          )
         }
+      }
+      return true
+    } finally {
+      withContext(NonCancellable) {
+        session.compareAndSet(live, null)
+        cancelSiri()
+        hasAirPlayNowPlaying = false
+        try {
+          live.airplay?.close()
+        } catch (_: Exception) {}
+        try {
+          comp.close()
+        } catch (_: Exception) {}
       }
     }
   }
 
-  private fun listenToCompanionEvents(comp: CompanionSession, device: SavedAppleTv) {
-    companionEventsJob?.cancel()
-    companionEventsJob = scope.launch {
-      comp.events.collect { event ->
-        when (event) {
-          is CompanionSessionEvent.PowerStateChanged -> {
-            _state.update { it.copy(powerState = event.state) }
-          }
-          is CompanionSessionEvent.TextInputStarted -> {
-            _state.update { it.copy(textInput = event.session) }
-          }
-          is CompanionSessionEvent.TextInputUpdated -> {
-            _state.update { it.copy(textInput = event.session) }
-          }
-          is CompanionSessionEvent.TextInputStopped -> {
-            _state.update { it.copy(textInput = null) }
-          }
-          is CompanionSessionEvent.SiriEndpoint -> {
-            siriEndpointSignal?.complete(Unit)
-          }
-          is CompanionSessionEvent.NowPlayingUpdated -> {
-            val info = event.info
-            _state.update { current ->
-              val updatedNp =
-                if (!hasAirPlayNowPlaying) {
-                  info.toFallbackNowPlayingState(current.nowPlaying)
-                } else {
-                  current.nowPlaying
-                }
-              current.copy(
-                nowPlaying = updatedNp,
-              )
-            }
-          }
-          is CompanionSessionEvent.SupportedActionsChanged -> {
-            _state.update { it.copy(guideSupported = event.guideSupported) }
-          }
-          is CompanionSessionEvent.SiriRemoteInfoUpdated -> {
-            _state.update { it.copy(siriRemoteInfo = event.info) }
-          }
-          is CompanionSessionEvent.MediaControlFlagsChanged -> Unit
-          is CompanionSessionEvent.Disconnected -> {
-            Log.w(TAG, "Companion disconnected: ${event.reason}")
-            _state.update {
-              it.copy(
-                connectionState = ConnectionState.Disconnected,
-                connectionError = "Lost connection to Apple TV.",
-                textInput = null,
-              )
-            }
-            delay(2000)
-            if (_state.value.activeDevice?.id == device.id) {
-              connectTo(_state.value.activeDevice ?: device)
-            }
-          }
+  /** Wait briefly for mDNS if we don't yet know the ephemeral Companion port. */
+  private suspend fun resolveCompanionPort(device: SavedAppleTv): Int? {
+    device.companionPort?.let {
+      return it
+    }
+    repeat(10) {
+      delay(300)
+      val found =
+        discovery.devices.value.firstOrNull {
+          it.host == device.host || it.name.equals(device.name, ignoreCase = true)
         }
+      found?.companionPort?.let {
+        return it
       }
+    }
+    return null
+  }
+
+  private suspend fun publishInitialCompanionState(comp: CompanionSession) {
+    val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
+    val initialText = runCatching { comp.currentTextInput() }.getOrNull()
+    val initialCompanionNp = runCatching { comp.fetchNowPlayingInfo() }.getOrNull()
+    val initialGuideSupported = runCatching { comp.fetchSupportedActions() }.getOrDefault(false)
+    val initialRemoteInfo = runCatching { comp.fetchSiriRemoteInfo() }.getOrNull()
+
+    _state.update { current ->
+      val mergedNp =
+        if (!hasAirPlayNowPlaying && initialCompanionNp != null) {
+          initialCompanionNp.toFallbackNowPlayingState(current.nowPlaying)
+        } else {
+          current.nowPlaying
+        }
+      current.copy(
+        connectionState = ConnectionState.Connected,
+        connectionError = null,
+        powerState = initialPower,
+        textInput = initialText,
+        nowPlaying = mergedNp,
+        // Absolute volume slider is gated strictly by MRP VolumeCapabilities (HomePod /
+        // AirPlay speakers), never by Companion _iMC (which reports true for relative-only
+        // HDMI-CEC TVs where SetVolume is a no-op).
+        supportsAbsoluteVolume = false,
+        volumeLevel = null,
+        guideSupported = initialGuideSupported,
+        siriRemoteInfo = initialRemoteInfo,
+      )
     }
   }
 
-  private suspend fun disconnectInternal() {
+  private suspend fun runAirPlay(live: LiveSession, device: SavedAppleTv, credentials: String) {
+    try {
+      val ap =
+        backend.connectAirPlay(
+          host = device.host,
+          port = device.airplayPort,
+          credentials = credentials,
+          clientName = clientName,
+        )
+      live.airplay = ap
+      ap.nowPlaying.collect { np ->
+        hasAirPlayNowPlaying = true
+        _state.update {
+          it.copy(
+            nowPlaying = np,
+            supportsAbsoluteVolume = np.supportsAbsoluteVolume,
+            volumeLevel = if (np.supportsAbsoluteVolume) np.volumeLevel else null,
+          )
+        }
+      }
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (ex: Exception) {
+      Log.w(TAG, "AirPlay/MRP connect failed (non-fatal)", ex)
+    }
+  }
+
+  private fun handleCompanionEvent(event: CompanionSessionEvent) {
+    when (event) {
+      is CompanionSessionEvent.PowerStateChanged -> {
+        _state.update { it.copy(powerState = event.state) }
+      }
+      is CompanionSessionEvent.TextInputStarted -> {
+        _state.update { it.copy(textInput = event.session) }
+      }
+      is CompanionSessionEvent.TextInputUpdated -> {
+        _state.update { it.copy(textInput = event.session) }
+      }
+      is CompanionSessionEvent.TextInputStopped -> {
+        _state.update { it.copy(textInput = null) }
+      }
+      is CompanionSessionEvent.SiriEndpoint -> {
+        siriEndpointSignal?.complete(Unit)
+      }
+      is CompanionSessionEvent.NowPlayingUpdated -> {
+        val info = event.info
+        _state.update { current ->
+          val updatedNp =
+            if (!hasAirPlayNowPlaying) {
+              info.toFallbackNowPlayingState(current.nowPlaying)
+            } else {
+              current.nowPlaying
+            }
+          current.copy(nowPlaying = updatedNp)
+        }
+      }
+      is CompanionSessionEvent.SupportedActionsChanged -> {
+        _state.update { it.copy(guideSupported = event.guideSupported) }
+      }
+      is CompanionSessionEvent.SiriRemoteInfoUpdated -> {
+        _state.update { it.copy(siriRemoteInfo = event.info) }
+      }
+      is CompanionSessionEvent.MediaControlFlagsChanged -> Unit
+      is CompanionSessionEvent.Disconnected -> Unit
+    }
+  }
+
+  private fun cancelSiri() {
     siriReleaseSignal?.complete(Unit)
     siriEndpointSignal?.complete(Unit)
     siriReleaseSignal = null
     siriEndpointSignal = null
     siriJob?.cancel()
     siriJob = null
-    hasAirPlayNowPlaying = false
-    companionEventsJob?.cancel()
-    airplayEventsJob?.cancel()
-    companionEventsJob = null
-    airplayEventsJob = null
-    try {
-      companion?.close()
-    } catch (_: Exception) {}
-    try {
-      airplay?.close()
-    } catch (_: Exception) {}
-    companion = null
-    companionOwner = null
-    airplay = null
   }
 
   private inline fun fireAndForget(crossinline block: suspend () -> Unit) {
@@ -788,31 +842,21 @@ class AtvSessionManager(
 
   /**
    * Make [deviceId] the active Apple TV, wait for its Companion session, and ask tvOS to open [url]
-   * in the matching app. Returns the device name. Throws when the device can't be reached in time
-   * or tvOS rejects the request.
+   * in the matching app. Throws when the device can't be reached in time or tvOS rejects the
+   * request.
    */
-  suspend fun openUrl(deviceId: String, url: String): String {
+  suspend fun openUrl(deviceId: String, url: String) {
     deviceStore.setActiveDeviceId(deviceId)
     val current = _state.value
     if (current.activeDevice?.id == deviceId && current.connectionState == ConnectionState.Error) {
       reconnect()
     }
-    val ready =
-      withTimeoutOrNull(OPEN_URL_CONNECT_TIMEOUT_MS) {
-        state.first {
-          it.activeDevice?.id == deviceId &&
-            it.connectionState == ConnectionState.Connected &&
-            companionOwner?.first == deviceId
-        }
-      }
+    val live =
+      withTimeoutOrNull(OPEN_URL_CONNECT_TIMEOUT_MS) { session.first { it?.deviceId == deviceId } }
         ?: throw IllegalStateException(
           _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
         )
-    val comp =
-      companionOwner?.takeIf { it.first == deviceId }?.second
-        ?: throw IllegalStateException("Apple TV disconnected")
-    comp.launchApp(url)
-    return ready.activeDevice?.name ?: "Apple TV"
+    live.companion.launchApp(url)
   }
 
   fun switchAccount(accountId: String) {
@@ -880,6 +924,7 @@ class AtvSessionManager(
     private const val TAG = "AtvSessionManager"
     private const val SIRI_RELEASE_TAIL_MS = 350L
     private const val OPEN_URL_CONNECT_TIMEOUT_MS = 15_000L
+    private const val RECONNECT_DELAY_MS = 2_000L
   }
 }
 

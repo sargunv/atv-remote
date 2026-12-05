@@ -137,7 +137,8 @@ class ShareViewModel(private val sessionManager: AtvSessionManager, private val 
     viewModelScope.launch {
       _state.value =
         try {
-          ShareState.Sent(sessionManager.openUrl(device.id, url))
+          sessionManager.openUrl(device.id, url)
+          ShareState.Sent(device.name)
         } catch (ex: CancellationException) {
           throw ex
         } catch (ex: Exception) {
