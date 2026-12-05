@@ -251,8 +251,7 @@ class AtvSessionManager(
       _state.update {
         it.copy(
           connectionState = ConnectionState.Error,
-          connectionError =
-            "Apple TV port not found via mDNS yet. Make sure both devices are on the same Wi-Fi.",
+          connectionError = APPLE_TV_NOT_FOUND_MESSAGE,
         )
       }
       return false
@@ -273,7 +272,7 @@ class AtvSessionManager(
         _state.update {
           it.copy(
             connectionState = ConnectionState.Error,
-            connectionError = ex.message ?: "Failed to connect to Apple TV",
+            connectionError = ex.connectionErrorMessage(),
           )
         }
         return false
@@ -316,7 +315,7 @@ class AtvSessionManager(
         _state.update {
           it.copy(
             connectionState = ConnectionState.Disconnected,
-            connectionError = reason ?: "Apple TV disconnected",
+            connectionError = "Lost connection to Apple TV.",
             textInput = null,
           )
         }
@@ -859,9 +858,16 @@ class AtvSessionManager(
         session.first { it?.deviceId == deviceId && it.companionConnected }
       }
         ?: throw IllegalStateException(
-          _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
+          _state.value.connectionError ?: APPLE_TV_NOT_FOUND_MESSAGE,
         )
-    live.companion.launchApp(url)
+    try {
+      live.companion.launchApp(url)
+    } catch (ex: CancellationException) {
+      throw ex
+    } catch (ex: Exception) {
+      Log.w(TAG, "launchApp failed", ex)
+      throw IllegalStateException(ex.connectionErrorMessage(), ex)
+    }
   }
 
   fun switchAccount(accountId: String) {
