@@ -102,35 +102,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "atv"
-version = "0.1.0"
-source = "git+https://github.com/sargunv/domusd.git?rev=855906221ccdc3d23211b4f84fdd3714ae6fd703#855906221ccdc3d23211b4f84fdd3714ae6fd703"
-dependencies = [
- "anyhow",
- "chacha20poly1305",
- "cipher",
- "curve25519-dalek",
- "ed25519-dalek",
- "hex",
- "hkdf",
- "num-bigint",
- "plist",
- "rand",
- "serde",
- "sha2",
- "socket2",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "atv-ffi"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "atv",
  "hex",
+ "ratv",
  "thiserror",
  "tokio",
  "uniffi",
@@ -608,15 +584,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "lock_api"
-version = "0.4.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
-dependencies = [
- "scopeguard",
-]
-
-[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -694,29 +661,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "parking_lot"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
-dependencies = [
- "lock_api",
- "parking_lot_core",
-]
-
-[[package]]
-name = "parking_lot_core"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
-dependencies = [
- "cfg-if",
- "libc",
- "redox_syscall",
- "smallvec",
- "windows-link",
-]
 
 [[package]]
 name = "percent-encoding"
@@ -816,12 +760,84 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
-name = "redox_syscall"
-version = "0.5.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+name = "ratv"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
 dependencies = [
- "bitflags",
+ "ratv-airplay",
+ "ratv-companion",
+ "ratv-hap",
+ "ratv-mrp",
+ "ratv-opack",
+]
+
+[[package]]
+name = "ratv-airplay"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
+dependencies = [
+ "plist",
+ "rand",
+ "ratv-hap",
+ "ratv-mrp",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ratv-companion"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
+dependencies = [
+ "plist",
+ "rand",
+ "ratv-hap",
+ "ratv-opack",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ratv-hap"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
+dependencies = [
+ "chacha20poly1305",
+ "cipher",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "hex",
+ "hkdf",
+ "num-bigint",
+ "rand",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "ratv-mrp"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
+dependencies = [
+ "serde",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "ratv-opack"
+version = "0.1.0"
+source = "git+https://github.com/sargunv/ratv.git?rev=e3d7cc95f13964de628c85d2396207d6b6afa298#e3d7cc95f13964de628c85d2396207d6b6afa298"
+dependencies = [
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -857,12 +873,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "scopeguard"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scroll"
@@ -958,16 +968,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "signal-hook-registry"
-version = "1.4.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
-dependencies = [
- "errno",
- "libc",
-]
-
-[[package]]
 name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -984,12 +984,6 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
-
-[[package]]
-name = "smallvec"
-version = "1.16.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smawk"
@@ -1144,9 +1138,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys",
@@ -1412,7 +1404,6 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom",
  "js-sys",
- "serde_core",
  "wasm-bindgen",
 ]
 

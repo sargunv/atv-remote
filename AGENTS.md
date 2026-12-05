@@ -1,11 +1,11 @@
 # atv-remote
 
 Native Android Apple TV remote built with Kotlin, Jetpack Compose (Material 3
-Expressive), and a Rust UniFFI bridge over `domusd`'s `atv` crate.
+Expressive), and a Rust UniFFI bridge over the `ratv` crate.
 
 ## Project map
 
-- `rust/atv-ffi/` — Thin UniFFI wrapper around `atv` (Companion Link, RTI
+- `rust/atv-ffi/` — Thin UniFFI wrapper around `ratv` (Companion Link, RTI
   keyboard, AirPlay 2 / tunneled MRP) compiled for Android ABIs via `cargo-ndk`.
 - `app/` — Android application (`dev.sargunv.atvremote`):
   - `data/` — Native `NsdManager` mDNS discovery, encrypted credential storage,
@@ -33,6 +33,10 @@ Expressive), and a Rust UniFFI bridge over `domusd`'s `atv` crate.
 - `mise run install` — Build and install debug APK onto a connected Android
   device.
 - `mise run test` — Run Rust and Android JVM unit tests.
+- `mise run build:android:release` — Build a signed Android release APK using
+  the key from `fnox.toml`.
+- `mise run secrets:push` — Sync encrypted signing secrets from `fnox.toml` to
+  GitHub Actions repository secrets.
 
 ## Project invariants
 

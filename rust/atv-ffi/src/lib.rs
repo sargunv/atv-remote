@@ -1,4 +1,4 @@
-//! Thin UniFFI bridge exposing `domusd`'s pure-Rust `atv` crate to Android Kotlin.
+//! Thin UniFFI bridge exposing the pure-Rust `ratv` crate to Android Kotlin.
 
 use std::sync::Arc;
 
@@ -12,10 +12,26 @@ pub enum AtvError {
     Protocol { detail: String },
 }
 
-impl From<anyhow::Error> for AtvError {
-    fn from(err: anyhow::Error) -> Self {
+impl From<ratv::companion::Error> for AtvError {
+    fn from(err: ratv::companion::Error) -> Self {
         Self::Protocol {
-            detail: format!("{err:#}"),
+            detail: err.to_string(),
+        }
+    }
+}
+
+impl From<ratv::airplay::Error> for AtvError {
+    fn from(err: ratv::airplay::Error) -> Self {
+        Self::Protocol {
+            detail: err.to_string(),
+        }
+    }
+}
+
+impl From<ratv::hap::Error> for AtvError {
+    fn from(err: ratv::hap::Error) -> Self {
+        Self::Protocol {
+            detail: err.to_string(),
         }
     }
 }
@@ -43,7 +59,7 @@ pub enum FfiRemoteButton {
     PageDown,
 }
 
-impl From<FfiRemoteButton> for atv::RemoteButton {
+impl From<FfiRemoteButton> for ratv::RemoteButton {
     fn from(b: FfiRemoteButton) -> Self {
         match b {
             FfiRemoteButton::Up => Self::Up,
@@ -77,7 +93,7 @@ pub enum FfiTouchPhase {
     Click,
 }
 
-impl From<FfiTouchPhase> for atv::TouchAction {
+impl From<FfiTouchPhase> for ratv::TouchAction {
     fn from(p: FfiTouchPhase) -> Self {
         match p {
             FfiTouchPhase::Press => Self::Press,
@@ -97,14 +113,14 @@ pub enum FfiPowerState {
     Idle,
 }
 
-impl From<atv::PowerState> for FfiPowerState {
-    fn from(s: atv::PowerState) -> Self {
+impl From<ratv::PowerState> for FfiPowerState {
+    fn from(s: ratv::PowerState) -> Self {
         match s {
-            atv::PowerState::Unknown => Self::Unknown,
-            atv::PowerState::Asleep => Self::Asleep,
-            atv::PowerState::Screensaver => Self::Screensaver,
-            atv::PowerState::Awake => Self::Awake,
-            atv::PowerState::Idle => Self::Idle,
+            ratv::PowerState::Unknown => Self::Unknown,
+            ratv::PowerState::Asleep => Self::Asleep,
+            ratv::PowerState::Screensaver => Self::Screensaver,
+            ratv::PowerState::Awake => Self::Awake,
+            ratv::PowerState::Idle => Self::Idle,
         }
     }
 }
@@ -118,14 +134,14 @@ pub enum FfiPlaybackState {
     Seeking,
 }
 
-impl From<atv::PlaybackState> for FfiPlaybackState {
-    fn from(s: atv::PlaybackState) -> Self {
+impl From<ratv::PlaybackState> for FfiPlaybackState {
+    fn from(s: ratv::PlaybackState) -> Self {
         match s {
-            atv::PlaybackState::Idle => Self::Idle,
-            atv::PlaybackState::Playing => Self::Playing,
-            atv::PlaybackState::Paused => Self::Paused,
-            atv::PlaybackState::Stopped => Self::Stopped,
-            atv::PlaybackState::Seeking => Self::Seeking,
+            ratv::PlaybackState::Idle => Self::Idle,
+            ratv::PlaybackState::Playing => Self::Playing,
+            ratv::PlaybackState::Paused => Self::Paused,
+            ratv::PlaybackState::Stopped => Self::Stopped,
+            ratv::PlaybackState::Seeking => Self::Seeking,
         }
     }
 }
@@ -146,21 +162,21 @@ pub enum FfiKeyboardType {
     AsciiCapableNumberPad,
 }
 
-impl From<atv::KeyboardType> for FfiKeyboardType {
-    fn from(k: atv::KeyboardType) -> Self {
+impl From<ratv::KeyboardType> for FfiKeyboardType {
+    fn from(k: ratv::KeyboardType) -> Self {
         match k {
-            atv::KeyboardType::AsciiCapable => Self::AsciiCapable,
-            atv::KeyboardType::NumbersAndPunctuation => Self::NumbersAndPunctuation,
-            atv::KeyboardType::Url => Self::Url,
-            atv::KeyboardType::NumberPad => Self::NumberPad,
-            atv::KeyboardType::PhonePad => Self::PhonePad,
-            atv::KeyboardType::NamePhonePad => Self::NamePhonePad,
-            atv::KeyboardType::EmailAddress => Self::EmailAddress,
-            atv::KeyboardType::DecimalPad => Self::DecimalPad,
-            atv::KeyboardType::Twitter => Self::Twitter,
-            atv::KeyboardType::WebSearch => Self::WebSearch,
-            atv::KeyboardType::AsciiCapableNumberPad => Self::AsciiCapableNumberPad,
-            atv::KeyboardType::Default | atv::KeyboardType::Unknown(_) => Self::Default,
+            ratv::KeyboardType::AsciiCapable => Self::AsciiCapable,
+            ratv::KeyboardType::NumbersAndPunctuation => Self::NumbersAndPunctuation,
+            ratv::KeyboardType::Url => Self::Url,
+            ratv::KeyboardType::NumberPad => Self::NumberPad,
+            ratv::KeyboardType::PhonePad => Self::PhonePad,
+            ratv::KeyboardType::NamePhonePad => Self::NamePhonePad,
+            ratv::KeyboardType::EmailAddress => Self::EmailAddress,
+            ratv::KeyboardType::DecimalPad => Self::DecimalPad,
+            ratv::KeyboardType::Twitter => Self::Twitter,
+            ratv::KeyboardType::WebSearch => Self::WebSearch,
+            ratv::KeyboardType::AsciiCapableNumberPad => Self::AsciiCapableNumberPad,
+            ratv::KeyboardType::Default | ratv::KeyboardType::Unknown(_) => Self::Default,
         }
     }
 }
@@ -181,21 +197,21 @@ pub enum FfiReturnKeyType {
     Continue,
 }
 
-impl From<atv::ReturnKeyType> for FfiReturnKeyType {
-    fn from(r: atv::ReturnKeyType) -> Self {
+impl From<ratv::ReturnKeyType> for FfiReturnKeyType {
+    fn from(r: ratv::ReturnKeyType) -> Self {
         match r {
-            atv::ReturnKeyType::Go => Self::Go,
-            atv::ReturnKeyType::Google => Self::Google,
-            atv::ReturnKeyType::Join => Self::Join,
-            atv::ReturnKeyType::Next => Self::Next,
-            atv::ReturnKeyType::Route => Self::Route,
-            atv::ReturnKeyType::Search => Self::Search,
-            atv::ReturnKeyType::Send => Self::Send,
-            atv::ReturnKeyType::Yahoo => Self::Yahoo,
-            atv::ReturnKeyType::Done => Self::Done,
-            atv::ReturnKeyType::EmergencyCall => Self::EmergencyCall,
-            atv::ReturnKeyType::Continue => Self::Continue,
-            atv::ReturnKeyType::Default | atv::ReturnKeyType::Unknown(_) => Self::Default,
+            ratv::ReturnKeyType::Go => Self::Go,
+            ratv::ReturnKeyType::Google => Self::Google,
+            ratv::ReturnKeyType::Join => Self::Join,
+            ratv::ReturnKeyType::Next => Self::Next,
+            ratv::ReturnKeyType::Route => Self::Route,
+            ratv::ReturnKeyType::Search => Self::Search,
+            ratv::ReturnKeyType::Send => Self::Send,
+            ratv::ReturnKeyType::Yahoo => Self::Yahoo,
+            ratv::ReturnKeyType::Done => Self::Done,
+            ratv::ReturnKeyType::EmergencyCall => Self::EmergencyCall,
+            ratv::ReturnKeyType::Continue => Self::Continue,
+            ratv::ReturnKeyType::Default | ratv::ReturnKeyType::Unknown(_) => Self::Default,
         }
     }
 }
@@ -215,8 +231,8 @@ pub struct FfiTextInputSession {
     pub associated_domains: Vec<String>,
 }
 
-impl From<atv::TextInputSession> for FfiTextInputSession {
-    fn from(s: atv::TextInputSession) -> Self {
+impl From<ratv::TextInputSession> for FfiTextInputSession {
+    fn from(s: ratv::TextInputSession) -> Self {
         Self {
             session_uuid_hex: hex::encode(&s.session_uuid),
             text: s.text,
@@ -278,8 +294,8 @@ pub struct FfiCompanionNowPlaying {
     pub image_url_template: Option<String>,
 }
 
-impl From<atv::CompanionNowPlaying> for FfiCompanionNowPlaying {
-    fn from(np: atv::CompanionNowPlaying) -> Self {
+impl From<ratv::CompanionNowPlaying> for FfiCompanionNowPlaying {
+    fn from(np: ratv::CompanionNowPlaying) -> Self {
         Self {
             identifier: np.identifier,
             playback_rate: np.playback_rate,
@@ -327,8 +343,8 @@ pub struct FfiUpNextItem {
     pub show_identifier: Option<String>,
 }
 
-impl From<atv::UpNextItem> for FfiUpNextItem {
-    fn from(item: atv::UpNextItem) -> Self {
+impl From<ratv::UpNextItem> for FfiUpNextItem {
+    fn from(item: ratv::UpNextItem) -> Self {
         let play_kind_code = item.play_kind_code();
         Self {
             identifier: item.identifier,
@@ -371,8 +387,8 @@ pub struct FfiSiriRemoteInfo {
     pub connected: bool,
 }
 
-impl From<atv::SiriRemoteInfo> for FfiSiriRemoteInfo {
-    fn from(info: atv::SiriRemoteInfo) -> Self {
+impl From<ratv::SiriRemoteInfo> for FfiSiriRemoteInfo {
+    fn from(info: ratv::SiriRemoteInfo) -> Self {
         Self {
             name: info.name,
             tv_name: info.tv_name,
@@ -419,9 +435,9 @@ pub struct FfiNowPlaying {
 }
 
 fn build_ffi_now_playing(
-    np: &atv::NowPlaying,
-    art: Option<&atv::Artwork>,
-    vol: &atv::MrpVolumeState,
+    np: &ratv::NowPlaying,
+    art: Option<&ratv::Artwork>,
+    vol: &ratv::MrpVolumeState,
 ) -> FfiNowPlaying {
     FfiNowPlaying {
         state: np.state.into(),
@@ -449,7 +465,7 @@ fn build_ffi_now_playing(
 
 #[derive(uniffi::Object)]
 pub struct FfiCompanionPairing {
-    inner: Mutex<Option<atv::CompanionPairing>>,
+    inner: Mutex<Option<ratv::CompanionPairing>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -474,12 +490,13 @@ impl FfiCompanionPairing {
 
 #[derive(uniffi::Object)]
 pub struct FfiAirPlayPairing {
-    inner: Mutex<Option<atv::AirPlayPairing>>,
+    inner: Mutex<Option<ratv::AirPlayPairing>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl FfiAirPlayPairing {
     pub async fn finish(&self, pin: String, display_name: String) -> Result<String, AtvError> {
+        let _ = display_name;
         let pairing = self
             .inner
             .lock()
@@ -488,7 +505,7 @@ impl FfiAirPlayPairing {
             .ok_or_else(|| AtvError::Protocol {
                 detail: "AirPlay pairing session already completed or cancelled".into(),
             })?;
-        let creds = pairing.finish(&pin, Some(&display_name)).await?;
+        let creds = pairing.finish(&pin).await?;
         Ok(creds.to_credential_string())
     }
 
@@ -502,7 +519,7 @@ pub async fn start_companion_pairing(
     host: String,
     port: u16,
 ) -> Result<Arc<FfiCompanionPairing>, AtvError> {
-    let pairing = atv::CompanionPairing::start(&host, port).await?;
+    let pairing = ratv::CompanionPairing::start(&host, port).await?;
     Ok(Arc::new(FfiCompanionPairing {
         inner: Mutex::new(Some(pairing)),
     }))
@@ -513,7 +530,7 @@ pub async fn start_airplay_pairing(
     host: String,
     port: u16,
 ) -> Result<Arc<FfiAirPlayPairing>, AtvError> {
-    let pairing = atv::AirPlayPairing::start(&host, port).await?;
+    let pairing = ratv::AirPlayPairing::start(&host, port).await?;
     Ok(Arc::new(FfiAirPlayPairing {
         inner: Mutex::new(Some(pairing)),
     }))
@@ -525,8 +542,8 @@ pub async fn start_airplay_pairing(
 
 #[derive(uniffi::Object)]
 pub struct FfiCompanionClient {
-    client: atv::CompanionClient,
-    events: Mutex<broadcast::Receiver<atv::CompanionEvent>>,
+    client: ratv::CompanionClient,
+    events: Mutex<broadcast::Receiver<ratv::CompanionEvent>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -536,8 +553,8 @@ pub async fn connect_companion(
     credentials: String,
     client_name: String,
 ) -> Result<Arc<FfiCompanionClient>, AtvError> {
-    let creds = atv::HapCredentials::parse(&credentials)?;
-    let client = atv::CompanionClient::connect(&host, port, &creds, &client_name).await?;
+    let creds = ratv::HapCredentials::parse(&credentials)?;
+    let client = ratv::CompanionClient::connect(&host, port, &creds, &client_name).await?;
     let events = client.subscribe();
     Ok(Arc::new(FfiCompanionClient {
         client,
@@ -551,47 +568,47 @@ impl FfiCompanionClient {
         let mut rx = self.events.lock().await;
         loop {
             match rx.recv().await {
-                Ok(atv::CompanionEvent::PowerState(state)) => {
+                Ok(ratv::CompanionEvent::PowerState(state)) => {
                     return Some(FfiCompanionEvent::PowerState {
                         state: state.into(),
                     });
                 }
-                Ok(atv::CompanionEvent::MediaControlFlags(flags)) => {
+                Ok(ratv::CompanionEvent::MediaControlFlags(flags)) => {
                     return Some(FfiCompanionEvent::MediaControlFlags {
                         flags: flags.bits(),
                     });
                 }
-                Ok(atv::CompanionEvent::TextInputStarted(session)) => {
+                Ok(ratv::CompanionEvent::TextInputStarted(session)) => {
                     return Some(FfiCompanionEvent::TextInputStarted {
                         session: session.into(),
                     });
                 }
-                Ok(atv::CompanionEvent::TextInputUpdated(session)) => {
+                Ok(ratv::CompanionEvent::TextInputUpdated(session)) => {
                     return Some(FfiCompanionEvent::TextInputUpdated {
                         session: session.into(),
                     });
                 }
-                Ok(atv::CompanionEvent::TextInputStopped) => {
+                Ok(ratv::CompanionEvent::TextInputStopped) => {
                     return Some(FfiCompanionEvent::TextInputStopped);
                 }
-                Ok(atv::CompanionEvent::SiriEndpoint) => {
+                Ok(ratv::CompanionEvent::SiriEndpoint) => {
                     return Some(FfiCompanionEvent::SiriEndpoint);
                 }
-                Ok(atv::CompanionEvent::NowPlayingUpdated(info)) => {
+                Ok(ratv::CompanionEvent::NowPlayingUpdated(info)) => {
                     return Some(FfiCompanionEvent::NowPlayingUpdated { info: info.into() });
                 }
-                Ok(atv::CompanionEvent::SupportedActions(actions)) => {
+                Ok(ratv::CompanionEvent::SupportedActions(actions)) => {
                     return Some(FfiCompanionEvent::SupportedActions {
                         guide_supported: actions.guide_supported,
                     });
                 }
-                Ok(atv::CompanionEvent::SiriRemoteInfoUpdated(info)) => {
+                Ok(ratv::CompanionEvent::SiriRemoteInfoUpdated(info)) => {
                     return Some(FfiCompanionEvent::SiriRemoteInfoUpdated { info: info.into() });
                 }
-                Ok(atv::CompanionEvent::Disconnected(reason)) => {
+                Ok(ratv::CompanionEvent::Disconnected(reason)) => {
                     return Some(FfiCompanionEvent::Disconnected { reason });
                 }
-                Ok(atv::CompanionEvent::Event { .. }) => continue,
+                Ok(ratv::CompanionEvent::Event { .. }) => continue,
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => return None,
             }
@@ -833,16 +850,16 @@ impl FfiCompanionClient {
 // ---------------------------------------------------------------------------
 
 struct AirPlayWatches {
-    now_playing: watch::Receiver<atv::NowPlaying>,
-    artwork: watch::Receiver<Option<atv::Artwork>>,
-    volume: watch::Receiver<atv::MrpVolumeState>,
+    now_playing: watch::Receiver<ratv::NowPlaying>,
+    artwork: watch::Receiver<Option<ratv::Artwork>>,
+    volume: watch::Receiver<ratv::MrpVolumeState>,
     emitted_initial: bool,
     last_artwork_request_id: Option<String>,
 }
 
 #[derive(uniffi::Object)]
 pub struct FfiAirPlayClient {
-    client: atv::AirPlayMrpClient,
+    client: ratv::AirPlayMrpClient,
     watches: Mutex<AirPlayWatches>,
 }
 
@@ -853,8 +870,8 @@ pub async fn connect_airplay(
     credentials: String,
     client_name: String,
 ) -> Result<Arc<FfiAirPlayClient>, AtvError> {
-    let creds = atv::HapCredentials::parse(&credentials)?;
-    let client = atv::AirPlayMrpClient::connect(&host, port, &creds, &client_name).await?;
+    let creds = ratv::HapCredentials::parse(&credentials)?;
+    let client = ratv::AirPlayMrpClient::connect(&host, port, &creds, &client_name).await?;
     let watches = AirPlayWatches {
         now_playing: client.now_playing_watch(),
         artwork: client.artwork_watch(),
@@ -915,56 +932,58 @@ impl FfiAirPlayClient {
     }
 
     pub async fn play(&self) -> Result<(), AtvError> {
-        self.client.send_command(atv::MrpCommand::Play).await?;
+        self.client.send_command(ratv::MrpCommand::Play).await?;
         Ok(())
     }
 
     pub async fn pause(&self) -> Result<(), AtvError> {
-        self.client.send_command(atv::MrpCommand::Pause).await?;
+        self.client.send_command(ratv::MrpCommand::Pause).await?;
         Ok(())
     }
 
     pub async fn toggle_play_pause(&self) -> Result<(), AtvError> {
         self.client
-            .send_command(atv::MrpCommand::TogglePlayPause)
+            .send_command(ratv::MrpCommand::TogglePlayPause)
             .await?;
         Ok(())
     }
 
     pub async fn stop(&self) -> Result<(), AtvError> {
-        self.client.send_command(atv::MrpCommand::Stop).await?;
+        self.client.send_command(ratv::MrpCommand::Stop).await?;
         Ok(())
     }
 
     pub async fn next_track(&self) -> Result<(), AtvError> {
-        self.client.send_command(atv::MrpCommand::NextTrack).await?;
+        self.client
+            .send_command(ratv::MrpCommand::NextTrack)
+            .await?;
         Ok(())
     }
 
     pub async fn previous_track(&self) -> Result<(), AtvError> {
         self.client
-            .send_command(atv::MrpCommand::PreviousTrack)
+            .send_command(ratv::MrpCommand::PreviousTrack)
             .await?;
         Ok(())
     }
 
     pub async fn skip_forward(&self, seconds: f32) -> Result<(), AtvError> {
         self.client
-            .send_command(atv::MrpCommand::SkipForward(seconds))
+            .send_command(ratv::MrpCommand::SkipForward(seconds))
             .await?;
         Ok(())
     }
 
     pub async fn skip_backward(&self, seconds: f32) -> Result<(), AtvError> {
         self.client
-            .send_command(atv::MrpCommand::SkipBackward(seconds))
+            .send_command(ratv::MrpCommand::SkipBackward(seconds))
             .await?;
         Ok(())
     }
 
     pub async fn seek_to(&self, seconds: f64) -> Result<(), AtvError> {
         self.client
-            .send_command(atv::MrpCommand::SeekToPosition(seconds))
+            .send_command(ratv::MrpCommand::SeekToPosition(seconds))
             .await?;
         Ok(())
     }
@@ -985,7 +1004,7 @@ mod tests {
 
     #[test]
     fn maps_remote_buttons_cleanly() {
-        let btn: atv::RemoteButton = FfiRemoteButton::PlayPause.into();
-        assert_eq!(btn, atv::RemoteButton::PlayPause);
+        let btn: ratv::RemoteButton = FfiRemoteButton::PlayPause.into();
+        assert_eq!(btn, ratv::RemoteButton::PlayPause);
     }
 }

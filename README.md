@@ -25,9 +25,8 @@ replaced on every push to `main`.
 
 To receive automatic updates:
 
-- **F-Droid client:** add the repo `https://code.sargunv.dev/atv-remote/repo`
-  _(append `?fingerprint=<SHA256>` after configuring the F-Droid repo signing
-  key)_.
+- **F-Droid client:** add the repo
+  `https://code.sargunv.dev/atv-remote/repo?fingerprint=1575cccfee5d61602e6b201a98d879584020ee7a9c6f6ba93d6eababd64b48c0`.
 - **Obtainium (releases):**
   [add ATV Remote](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.sargunv.atvremote%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fsargunv%2Fatv-remote%22%2C%22author%22%3A%22sargunv%22%2C%22name%22%3A%22ATV%20Remote%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%2C%5C%22releaseTitleAsVersion%5C%22%3Atrue%2C%5C%22versionDetection%5C%22%3Atrue%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22%5EATV-Remote-.%2A%5C%5C%5C%5C.apk%24%5C%22%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22trackOnly%5C%22%3Afalse%7D%22%2C%22overrideSource%22%3Anull%7D).
 - **Obtainium (snapshots):**
@@ -53,17 +52,14 @@ mise run assemble
 mise run install
 ```
 
-## Releases & CI Secrets
+## Releases
 
-Release and snapshot workflows expect these GitHub Actions repository secrets:
+Signing keystores and passwords are encrypted in [`fnox.toml`](./fnox.toml) with
+`age` and synced to GitHub Actions via `mise run secrets:push`.
 
-- `ATV_REMOTE_KEYSTORE_BASE64`, `ATV_REMOTE_KEYSTORE_PASSWORD`,
-  `ATV_REMOTE_KEY_ALIAS`, `ATV_REMOTE_KEY_PASSWORD` — Android APK signing key
-- `FDROID_KEYSTORE_BASE64`, `FDROID_KEYSTORE_PASSWORD` — PKCS#12 keystore (alias
-  `atv-remote-fdroid`) for signing the GitHub Pages F-Droid index
-
-Push a `vX.Y.Z` tag to build, publish a GitHub Release, and update the F-Droid
-repository.
+- Push a `vX.Y.Z` tag to build a signed APK, publish a GitHub Release, and
+  update the F-Droid repository.
+- Run `mise run build:android:release` to build a locally signed release APK.
 
 ## License
 

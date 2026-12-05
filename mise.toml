@@ -18,6 +18,7 @@ lockfile_platforms = [
 "aqua:koalaman/shellcheck" = "0.11.0"
 "core:java" = "zulu-21.54.201.0"
 "core:rust" = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy" }
+"github:jdx/fnox" = "1.51.0"
 
 [tasks.check]
 run = "hk check --all"
@@ -42,6 +43,24 @@ run = "./gradlew :app:installDebug"
 [tasks.test]
 description = "Run Rust and Android JVM unit tests"
 run = "cargo test --manifest-path rust/Cargo.toml && ./gradlew testDebugUnitTest"
+
+[tasks."secrets:push"]
+description = "Set the repository's Actions secrets (release and F-Droid signing keys) from fnox"
+run = "fnox export --format env ATV_REMOTE_KEYSTORE_BASE64 ATV_REMOTE_KEYSTORE_PASSWORD ATV_REMOTE_KEY_ALIAS ATV_REMOTE_KEY_PASSWORD FDROID_KEYSTORE_BASE64 FDROID_KEYSTORE_PASSWORD | gh secret set --repo sargunv/atv-remote --env-file -"
+
+[tasks."build:android:release"]
+description = "Build a signed Android release APK using the release key from fnox"
+depends = ["rust-android"]
+run = '''
+d="$(mktemp -d)"
+trap 'rm -rf "$d"' EXIT
+fnox get ATV_REMOTE_KEYSTORE_BASE64 | base64 -d > "$d/release.keystore"
+ATV_REMOTE_VERSION_NAME="${ATV_REMOTE_VERSION_NAME:-$(git describe --tags --exact-match --match 'v*' 2>/dev/null | sed 's/^v//' || echo "snapshot-$(git rev-parse --short HEAD)")}"
+ATV_REMOTE_VERSION_CODE="${ATV_REMOTE_VERSION_CODE:-$(git rev-list --count HEAD)}"
+export ATV_REMOTE_VERSION_NAME ATV_REMOTE_VERSION_CODE
+ATV_REMOTE_KEYSTORE="$d/release.keystore" fnox exec --only 'ATV_REMOTE_*' -- ./gradlew --no-configuration-cache :app:assembleRelease
+echo "$PWD/app/build/outputs/apk/release/app-release.apk"
+'''
 
 [hooks]
 postinstall = ["hk install --mise"]
