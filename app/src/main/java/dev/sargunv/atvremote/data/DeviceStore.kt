@@ -25,6 +25,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class UserSettings(
   val hapticsEnabled: Boolean = true,
   val backgroundServiceEnabled: Boolean = true,
+  val interceptSystemBack: Boolean = false,
   val activeDeviceId: String? = null,
 )
 
@@ -50,6 +51,7 @@ class DeviceStore(private val context: Context) {
       UserSettings(
         hapticsEnabled = prefs[KEY_HAPTICS] ?: true,
         backgroundServiceEnabled = prefs[KEY_BG_SERVICE] ?: true,
+        interceptSystemBack = prefs[KEY_INTERCEPT_BACK] ?: false,
         activeDeviceId = prefs[KEY_ACTIVE_DEVICE_ID],
       )
     }
@@ -99,11 +101,16 @@ class DeviceStore(private val context: Context) {
     context.dataStore.edit { it[KEY_BG_SERVICE] = enabled }
   }
 
+  suspend fun setInterceptSystemBack(enabled: Boolean) {
+    context.dataStore.edit { it[KEY_INTERCEPT_BACK] = enabled }
+  }
+
   companion object {
     private val KEY_DEVICES_ENC = stringPreferencesKey("devices_enc_v1")
     private val KEY_ACTIVE_DEVICE_ID = stringPreferencesKey("active_device_id")
     private val KEY_HAPTICS = booleanPreferencesKey("haptics_enabled")
     private val KEY_BG_SERVICE = booleanPreferencesKey("bg_service_enabled")
+    private val KEY_INTERCEPT_BACK = booleanPreferencesKey("intercept_system_back")
   }
 }
 

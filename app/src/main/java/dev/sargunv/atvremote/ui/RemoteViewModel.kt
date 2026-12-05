@@ -165,6 +165,10 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     viewModelScope.launch { sessionManager.deviceStore.setBackgroundServiceEnabled(enabled) }
   }
 
+  fun setInterceptSystemBack(enabled: Boolean) {
+    viewModelScope.launch { sessionManager.deviceStore.setInterceptSystemBack(enabled) }
+  }
+
   fun reconnect() = sessionManager.reconnect()
 
   fun pressButton(button: RemoteButton, holdMs: Long = 30L) =

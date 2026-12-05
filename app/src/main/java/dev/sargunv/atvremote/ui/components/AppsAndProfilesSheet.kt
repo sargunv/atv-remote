@@ -237,11 +237,11 @@ fun AppsAndProfilesSheet(
           }
         } else {
           LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 104.dp),
+            columns = GridCells.Adaptive(minSize = 108.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 12.dp),
-            modifier = Modifier.fillMaxWidth().height(360.dp),
+            modifier = Modifier.fillMaxWidth().height(380.dp),
           ) {
             items(filteredApps, key = { it.bundleId }) { app ->
               AppTile(
@@ -451,44 +451,59 @@ private fun AppTile(app: AppEntry, iconBytes: ByteArray?, onClick: () -> Unit) {
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp),
     ) {
-      val iconShape = RoundedCornerShape(14.dp)
-      when {
-        decodedIcon != null -> {
-          Image(
-            bitmap = decodedIcon,
-            contentDescription = app.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(52.dp).clip(iconShape),
-          )
-        }
-        appleStyle != null -> {
-          Box(
-            modifier =
-              Modifier.size(52.dp)
-                .clip(iconShape)
-                .background(Brush.linearGradient(listOf(appleStyle.start, appleStyle.end))),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = appleStyle.icon,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(28.dp),
+      val iconShape = RoundedCornerShape(12.dp)
+      // tvOS native app icons (`ImageKey`) are 5:3 landscape cards (e.g. 400x240); square icons
+      // from iTunes Lookup stay 1:1 centered inside the same 5:3 visual height so nothing crops.
+      Box(
+        modifier = Modifier.fillMaxWidth().aspectRatio(5f / 3f),
+        contentAlignment = Alignment.Center,
+      ) {
+        when {
+          decodedIcon != null -> {
+            val aspect = decodedIcon.width.toFloat() / decodedIcon.height.coerceAtLeast(1).toFloat()
+            val iconModifier =
+              if (aspect > 1.2f) {
+                Modifier.fillMaxSize().clip(iconShape)
+              } else {
+                Modifier.aspectRatio(1f).clip(iconShape)
+              }
+            Image(
+              bitmap = decodedIcon,
+              contentDescription = app.name,
+              contentScale = if (aspect > 1.2f) ContentScale.Fit else ContentScale.Crop,
+              modifier = iconModifier,
             )
           }
-        }
-        else -> {
-          Box(
-            modifier = Modifier.size(52.dp).clip(iconShape).background(accent.copy(alpha = 0.22f)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = initials,
-              style = MaterialTheme.typography.titleMedium,
-              color = accent,
-            )
+          appleStyle != null -> {
+            Box(
+              modifier =
+                Modifier.fillMaxSize()
+                  .clip(iconShape)
+                  .background(Brush.linearGradient(listOf(appleStyle.start, appleStyle.end))),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = appleStyle.icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+              )
+            }
+          }
+          else -> {
+            Box(
+              modifier =
+                Modifier.fillMaxSize().clip(iconShape).background(accent.copy(alpha = 0.22f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = initials,
+                style = MaterialTheme.typography.titleMedium,
+                color = accent,
+              )
+            }
           }
         }
       }

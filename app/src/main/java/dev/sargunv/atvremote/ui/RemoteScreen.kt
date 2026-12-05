@@ -3,6 +3,7 @@ package dev.sargunv.atvremote.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -103,8 +104,25 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
   val ui by viewModel.uiState.collectAsStateWithLifecycle()
   val session = ui.session
   val connected = session.connectionState == ConnectionState.Connected
+  val view = LocalView.current
 
   var isWideLayout by remember { mutableStateOf(false) }
+
+  val anyModalSheetOpen =
+    ui.showDeviceSheet ||
+      ui.showAppsSheet ||
+      ui.showControlsSheet ||
+      ui.showNowPlayingSheet ||
+      (ui.showKeyboardSheet && !isWideLayout)
+
+  // Opt-in setting: when enabled, Android's system Back gesture/button sends Back (Menu) to TV
+  // instead of leaving the app while on the root remote screen.
+  BackHandler(enabled = connected && ui.settings.interceptSystemBack && !anyModalSheetOpen) {
+    if (ui.settings.hapticsEnabled) {
+      view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+    viewModel.pressButton(RemoteButton.Menu)
+  }
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -201,7 +219,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       savedDevices = ui.savedDevices,
       discoveredDevices = ui.discoveredDevices,
       activeDeviceId = session.activeDevice?.id,
-      settings = ui.settings,
       pairingStep = ui.pairingStep,
       onDismiss = viewModel::closeDeviceSheet,
       onSelectDevice = viewModel::selectDevice,
@@ -214,8 +231,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onCancelPairing = viewModel::cancelPairing,
       onImportCredentials = viewModel::importCredentials,
       onReconnect = viewModel::reconnect,
-      onSetHapticsEnabled = viewModel::setHapticsEnabled,
-      onSetBackgroundServiceEnabled = viewModel::setBackgroundServiceEnabled,
     )
   }
 
@@ -248,6 +263,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       lightAppearanceEnabled = session.lightAppearanceEnabled,
       guideSupported = session.guideSupported,
       siriRemoteInfo = session.siriRemoteInfo,
+      settings = ui.settings,
       onDismiss = viewModel::closeControlsSheet,
       onSetCaptions = viewModel::setCaptionsEnabled,
       onSetReduceLoudSounds = viewModel::setReduceLoudSounds,
@@ -256,6 +272,9 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onTriggerScreensaver = viewModel::triggerScreensaver,
       onPressButton = { btn -> viewModel.pressButton(btn) },
       onRefreshRemoteInfo = viewModel::refreshSiriRemoteInfo,
+      onSetHapticsEnabled = viewModel::setHapticsEnabled,
+      onSetBackgroundServiceEnabled = viewModel::setBackgroundServiceEnabled,
+      onSetInterceptSystemBack = viewModel::setInterceptSystemBack,
     )
   }
 
@@ -701,8 +720,8 @@ private fun RemoteTopBar(
       FilledTonalIconButton(onClick = onOpenApps, enabled = deviceName != null) {
         Icon(Icons.Rounded.Apps, contentDescription = "Apps, Up Next, and profiles")
       }
-      FilledTonalIconButton(onClick = onOpenControls, enabled = deviceName != null) {
-        Icon(Icons.Rounded.Tune, contentDescription = "TV controls")
+      FilledTonalIconButton(onClick = onOpenControls) {
+        Icon(Icons.Rounded.Tune, contentDescription = "Controls and settings")
       }
       BadgedBox(
         badge = {

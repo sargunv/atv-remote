@@ -28,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -38,7 +37,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -57,7 +55,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.DiscoveredAppleTv
 import dev.sargunv.atvremote.data.SavedAppleTv
-import dev.sargunv.atvremote.data.UserSettings
 import dev.sargunv.atvremote.ui.PairingStep
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,7 +63,6 @@ fun DeviceAndPairingSheet(
   savedDevices: List<SavedAppleTv>,
   discoveredDevices: List<DiscoveredAppleTv>,
   activeDeviceId: String?,
-  settings: UserSettings,
   pairingStep: PairingStep,
   onDismiss: () -> Unit,
   onSelectDevice: (String) -> Unit,
@@ -89,8 +85,6 @@ fun DeviceAndPairingSheet(
       model: String?,
     ) -> Unit,
   onReconnect: () -> Unit,
-  onSetHapticsEnabled: (Boolean) -> Unit,
-  onSetBackgroundServiceEnabled: (Boolean) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var importTarget by remember { mutableStateOf<DiscoveredAppleTv?>(null) }
@@ -253,49 +247,6 @@ fun DeviceAndPairingSheet(
               )
             }
           }
-        }
-      }
-
-      HorizontalDivider()
-
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          text = "Preferences",
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Haptic feedback", style = MaterialTheme.typography.bodyLarge)
-            Text(
-              "Tactile ticks on trackpad swipes and taps",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Switch(checked = settings.hapticsEnabled, onCheckedChange = onSetHapticsEnabled)
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text("Lockscreen & keyboard alerts", style = MaterialTheme.typography.bodyLarge)
-            Text(
-              "Keep Now Playing controls and keyboard notifications active",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Switch(
-            checked = settings.backgroundServiceEnabled,
-            onCheckedChange = onSetBackgroundServiceEnabled,
-          )
         }
       }
     }
