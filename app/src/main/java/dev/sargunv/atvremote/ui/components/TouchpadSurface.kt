@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.sargunv.atvremote.data.NavigationMode
 import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.TouchPhase
 import kotlin.math.abs
@@ -57,7 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private enum class PadDirection(val button: RemoteButton, val startAngleDeg: Float) {
+private enum class RingDirection(val button: RemoteButton, val startAngleDeg: Float) {
   Up(RemoteButton.Up, -135f),
   Right(RemoteButton.Right, -45f),
   Down(RemoteButton.Down, 45f),
@@ -65,20 +64,16 @@ private enum class PadDirection(val button: RemoteButton, val startAngleDeg: Flo
 }
 
 /**
- * Unified Siri-Remote-inspired Clickpad: the circular directional ring and center OK disc are
- * touch-sensitive across the entire surface.
+ * Siri-Remote-style Clickpad: the outer directional ring and center OK disc are click-sensitive for
+ * discrete navigation while the entire surface acts as a continuous tvOS `_hidT` trackpad backed by
+ * [AppleVirtualTouchpad].
  *
- * - Tap center OK -> Select (hold -> long-press Select).
- * - Tap or hold outer ring N/S/E/W -> crisp discrete Up/Down/Left/Right (with auto-repeat).
- * - Swipe anywhere:
- *     - [NavigationMode.FlickPad]: T9-style directional flick-wheel around OK (crisp steps + edge
- *       hold repeat).
- *     - [NavigationMode.GlidePad]: smooth relative-delta tvOS `_hidT` touchpad with strict FIFO
- *       ordering and automatic edge re-centering.
+ * - Tap center OK -> Select; hold center OK -> long-press Select.
+ * - Tap outer ring N/S/E/W -> discrete Up/Down/Left/Right; hold -> auto-repeat.
+ * - Drag anywhere past 10 dp -> smooth tvOS `_hidT` gliding with hardware timestamps.
  */
 @Composable
 fun NavigationPad(
-  mode: NavigationMode,
   enabled: Boolean,
   hapticsEnabled: Boolean,
   onTouch: (x: Int, y: Int, phase: TouchPhase, timestampNs: Long?) -> Unit,
@@ -105,7 +100,7 @@ fun NavigationPad(
   var touchPos by remember { mutableStateOf<Offset?>(null) }
   var isPressed by remember { mutableStateOf(false) }
   var centerPressed by remember { mutableStateOf(false) }
-  var activeDirection by remember { mutableStateOf<PadDirection?>(null) }
+  var pressedRingDirection by remember { mutableStateOf<RingDirection?>(null) }
 
   val glowAlpha by
     animateFloatAsState(
@@ -135,11 +130,11 @@ fun NavigationPad(
     }
   }
 
-  fun directionFromOffset(dx: Float, dy: Float): PadDirection =
+  fun directionFromOffset(dx: Float, dy: Float): RingDirection =
     if (abs(dx) >= abs(dy)) {
-      if (dx >= 0f) PadDirection.Right else PadDirection.Left
+      if (dx >= 0f) RingDirection.Right else RingDirection.Left
     } else {
-      if (dy >= 0f) PadDirection.Down else PadDirection.Up
+      if (dy >= 0f) RingDirection.Down else RingDirection.Up
     }
 
   Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -154,14 +149,12 @@ fun NavigationPad(
           .border(1.dp, outlineColor.copy(alpha = 0.75f), CircleShape)
           .semantics { contentDescription = "Apple TV Clickpad" }
           .onSizeChanged { padSize = it }
-          .pointerInput(mode, enabled, hapticsEnabled) {
+          .pointerInput(enabled, hapticsEnabled) {
             if (!enabled) return@pointerInput
 
-            val tapSlopPx = with(density) { 10.dp.toPx() }
+            // Matches Apple's `TouchToSelectTravelDistance = 10 pt` and visual 96.dp OK disc.
+            val dragSlopPx = with(density) { 10.dp.toPx() }
             val okRadiusPx = with(density) { 48.dp.toPx() }
-            val flickThresholdPx = with(density) { 36.dp.toPx() }
-            val flickStepPx = with(density) { 34.dp.toPx() }
-            val holdRepeatRadiusPx = with(density) { 54.dp.toPx() }
             val glideHapticStepPx = with(density) { 42.dp.toPx() }
             val metrics = context.resources.displayMetrics
             val virtualPad =
@@ -177,54 +170,45 @@ fun NavigationPad(
               val center = Offset(padSize.width / 2f, padSize.height / 2f)
               val startedInCenter =
                 hypot(startPos.x - center.x, startPos.y - center.y) <= okRadiusPx
+              val initialRingDir =
+                if (startedInCenter) null
+                else directionFromOffset(startPos.x - center.x, startPos.y - center.y)
 
               isPressed = true
               touchPos = startPos
               centerPressed = startedInCenter
-              activeDirection =
-                if (startedInCenter) null
-                else directionFromOffset(startPos.x - center.x, startPos.y - center.y)
+              pressedRingDirection = initialRingDir
 
-              var hasDragged = false
+              var isGliding = false
               var didLongPress = false
-              var repeatJob: Job? = null
-
-              // Flick-pad state
-              var flickAnchor = startPos
-              var heldFlickDir: PadDirection? = null
-
-              // Glide-pad (`_hidT`) state — Apple TVRUIStandardTouchProcessor virtual bounding box
-              virtualPad.begin(startPos.x, startPos.y, down.uptimeMillis)
               var lastPos = startPos
               var lastTimeMs = down.uptimeMillis
               var lastGlideHapticPos = startPos
 
-              // Start hold timer for either center long-press Select or ring hold auto-repeat
-              repeatJob = scope.launch {
+              virtualPad.begin(startPos.x, startPos.y, down.uptimeMillis)
+
+              var holdJob: Job? = scope.launch {
                 if (startedInCenter) {
                   delay(550L)
-                  if (!hasDragged && isActive) {
+                  if (!isGliding && isActive) {
                     didLongPress = true
                     hapticLongPress()
                     onButton(RemoteButton.Select, 800L)
                   }
-                } else {
-                  val ringDir = activeDirection ?: return@launch
+                } else if (initialRingDir != null) {
                   delay(340L)
-                  if (!hasDragged && isActive) {
+                  if (!isGliding && isActive) {
                     didLongPress = true
                     hapticTick()
-                    onButton(ringDir.button, 30L)
-                    while (isActive && !hasDragged) {
+                    onButton(initialRingDir.button, 30L)
+                    while (isActive && !isGliding) {
                       delay(150L)
                       hapticTick()
-                      onButton(ringDir.button, 30L)
+                      onButton(initialRingDir.button, 30L)
                     }
                   }
                 }
               }
-
-              var flickRepeatJob: Job? = null
 
               try {
                 while (true) {
@@ -236,104 +220,51 @@ fun NavigationPad(
                   lastPos = pos
                   lastTimeMs = timeMs
 
-                  val totalDx = pos.x - startPos.x
-                  val totalDy = pos.y - startPos.y
-                  val totalDist = hypot(totalDx, totalDy)
-                  val distFromCenter = hypot(pos.x - center.x, pos.y - center.y)
-
-                  if (!hasDragged) {
-                    val shouldStartDrag =
-                      if (startedInCenter && mode == NavigationMode.FlickPad) {
-                        // Stay locked on OK (no directional wedge highlight) while the thumb
-                        // remains inside the OK disc and hasn't crossed the flick threshold.
-                        distFromCenter > okRadiusPx || totalDist >= flickThresholdPx
-                      } else {
-                        totalDist >= tapSlopPx
-                      }
-                    if (shouldStartDrag) {
-                      hasDragged = true
-                      centerPressed = false
-                      repeatJob?.cancel()
-                      repeatJob = null
-                    }
+                  if (!isGliding && hypot(pos.x - startPos.x, pos.y - startPos.y) >= dragSlopPx) {
+                    isGliding = true
+                    centerPressed = false
+                    pressedRingDirection = null
+                    holdJob?.cancel()
+                    holdJob = null
                   }
 
                   if (!change.pressed) {
-                    if (mode == NavigationMode.GlidePad && hasDragged && !virtualPad.isActive) {
-                      virtualPad.move(pos.x, pos.y, timeMs) { ev ->
-                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                    if (isGliding) {
+                      if (!virtualPad.isActive) {
+                        virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                          onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                        }
                       }
-                    }
-                    if (virtualPad.isActive) {
                       virtualPad.end(pos.x, pos.y, timeMs) { ev ->
                         onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
                       }
-                    } else if (!hasDragged && !didLongPress) {
+                    } else if (!didLongPress) {
                       if (startedInCenter) {
                         hapticConfirm()
                         onClick()
-                      } else {
-                        val dir = directionFromOffset(startPos.x - center.x, startPos.y - center.y)
+                      } else if (initialRingDir != null) {
                         hapticTick()
-                        onButton(dir.button, 30L)
+                        onButton(initialRingDir.button, 30L)
                       }
                     }
                     break
                   }
 
-                  if (!hasDragged) continue
-
-                  when (mode) {
-                    NavigationMode.FlickPad -> {
-                      val dx = pos.x - flickAnchor.x
-                      val dy = pos.y - flickAnchor.y
-                      val stepDist = hypot(dx, dy)
-                      val currentDir = directionFromOffset(totalDx, totalDy)
-                      activeDirection = currentDir
-
-                      val threshold = if (heldFlickDir == null) flickThresholdPx else flickStepPx
-                      if (stepDist >= threshold) {
-                        val dir = directionFromOffset(dx, dy)
-                        activeDirection = dir
-                        heldFlickDir = dir
-                        hapticTick()
-                        onButton(dir.button, 30L)
-                        flickAnchor = pos
-
-                        // If user drags past hold radius and pauses, gently continue stepping.
-                        flickRepeatJob?.cancel()
-                        if (totalDist >= holdRepeatRadiusPx) {
-                          flickRepeatJob = scope.launch {
-                            delay(340L)
-                            while (isActive) {
-                              hapticTick()
-                              onButton(dir.button, 30L)
-                              delay(165L)
-                            }
-                          }
-                        }
-                      }
+                  if (isGliding) {
+                    virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                      onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
                     }
-                    NavigationMode.GlidePad -> {
-                      // Smooth trackpad gliding uses only the soft radial thumb glow, not cardinal
-                      // D-pad wedges.
-                      activeDirection = null
-                      virtualPad.move(pos.x, pos.y, timeMs) { ev ->
-                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
-                      }
-                      if (
-                        hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
-                          glideHapticStepPx
-                      ) {
-                        lastGlideHapticPos = pos
-                        hapticTick()
-                      }
+                    if (
+                      hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
+                        glideHapticStepPx
+                    ) {
+                      lastGlideHapticPos = pos
+                      hapticTick()
                     }
                   }
                 }
               } finally {
-                repeatJob?.cancel()
-                flickRepeatJob?.cancel()
+                holdJob?.cancel()
                 if (virtualPad.isActive) {
                   virtualPad.end(lastPos.x, lastPos.y, lastTimeMs) { ev ->
                     onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
@@ -341,19 +272,18 @@ fun NavigationPad(
                 }
                 isPressed = false
                 centerPressed = false
-                activeDirection = null
+                pressedRingDirection = null
               }
             }
           },
     ) {
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        // Directional sector highlight + tactile radial touch glow + subtle ring groove
         Canvas(modifier = Modifier.fillMaxSize()) {
           val radius = minOf(size.width, size.height) / 2f
           val center = Offset(size.width / 2f, size.height / 2f)
 
-          // Active directional wedge highlight on ring tap or flick
-          val dir = activeDirection
+          // Directional wedge highlights only during discrete outer-ring press/hold.
+          val dir = pressedRingDirection
           if (dir != null && isPressed && !centerPressed) {
             drawArc(
               color = primaryColor.copy(alpha = 0.22f),
@@ -365,7 +295,6 @@ fun NavigationPad(
             )
           }
 
-          // Soft touch glow under thumb
           val p = touchPos
           if (p != null && glowAlpha > 0.005f) {
             drawCircle(
@@ -381,39 +310,39 @@ fun NavigationPad(
           }
         }
 
-        // Cardinal directional indicators on the outer click ring
         Icon(
           imageVector = Icons.Rounded.KeyboardArrowUp,
           contentDescription = "Up",
           tint =
-            if (activeDirection == PadDirection.Up && isPressed) primaryColor else arrowIdleColor,
+            if (pressedRingDirection == RingDirection.Up && isPressed) primaryColor
+            else arrowIdleColor,
           modifier = Modifier.align(Alignment.TopCenter).padding(top = 20.dp).size(32.dp),
         )
         Icon(
           imageVector = Icons.Rounded.KeyboardArrowDown,
           contentDescription = "Down",
           tint =
-            if (activeDirection == PadDirection.Down && isPressed) primaryColor else arrowIdleColor,
+            if (pressedRingDirection == RingDirection.Down && isPressed) primaryColor
+            else arrowIdleColor,
           modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp).size(32.dp),
         )
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
           contentDescription = "Left",
           tint =
-            if (activeDirection == PadDirection.Left && isPressed) primaryColor else arrowIdleColor,
+            if (pressedRingDirection == RingDirection.Left && isPressed) primaryColor
+            else arrowIdleColor,
           modifier = Modifier.align(Alignment.CenterStart).padding(start = 20.dp).size(32.dp),
         )
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
           contentDescription = "Right",
           tint =
-            if (activeDirection == PadDirection.Right && isPressed) primaryColor
+            if (pressedRingDirection == RingDirection.Right && isPressed) primaryColor
             else arrowIdleColor,
           modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).size(32.dp),
         )
 
-        // Sculpted center OK disc (visual indicator; pointer handling is unified across the whole
-        // pad)
         Surface(
           shape = CircleShape,
           color = if (centerPressed) centerPressedColor else centerColor,

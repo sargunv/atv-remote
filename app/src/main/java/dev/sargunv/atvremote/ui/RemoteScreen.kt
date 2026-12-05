@@ -1,18 +1,25 @@
 package dev.sargunv.atvremote.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,21 +38,17 @@ import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -55,7 +57,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,15 +67,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sargunv.atvremote.data.ConnectionState
-import dev.sargunv.atvremote.data.NavigationMode
 import dev.sargunv.atvremote.data.PlaybackState
 import dev.sargunv.atvremote.data.PowerState
 import dev.sargunv.atvremote.data.RemoteButton
@@ -252,7 +254,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
   }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RemotePrimaryPane(
   ui: RemoteUiState,
@@ -262,8 +263,20 @@ private fun RemotePrimaryPane(
   modifier: Modifier = Modifier,
 ) {
   val session = ui.session
+  val context = LocalContext.current
   val view = LocalView.current
   val haptics = ui.settings.hapticsEnabled
+
+  var hasMicPermission by remember {
+    mutableStateOf(
+      ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED,
+    )
+  }
+  val micPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      hasMicPermission = granted
+    }
 
   fun tapHaptic(long: Boolean = false) {
     if (haptics) {
@@ -324,36 +337,8 @@ private fun RemotePrimaryPane(
       )
     }
 
-    // Expressive connected segmented toggle: unified Clickpad swipe behavior (Flick vs Glide).
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-    ) {
-      ToggleButton(
-        checked = ui.settings.navigationMode == NavigationMode.FlickPad,
-        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.FlickPad) },
-        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-        modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-      ) {
-        Icon(Icons.Rounded.Gamepad, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Flick pad")
-      }
-      ToggleButton(
-        checked = ui.settings.navigationMode == NavigationMode.GlidePad,
-        onCheckedChange = { if (it) viewModel.setNavigationMode(NavigationMode.GlidePad) },
-        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-        modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-      ) {
-        Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Glide pad")
-      }
-    }
-
-    // Unified Clickpad (clickable directional ring + center OK + touch-sensitive swipe)
+    // Siri-Remote-style Clickpad (clickable directional ring + center OK + smooth `_hidT` glide)
     NavigationPad(
-      mode = ui.settings.navigationMode,
       enabled = connected,
       hapticsEnabled = haptics,
       onTouch = viewModel::touch,
@@ -362,7 +347,7 @@ private fun RemotePrimaryPane(
       modifier = Modifier.fillMaxWidth().weight(1f),
     )
 
-    // Row 1: Back, TV / Home, Control Center
+    // Row 1: Back, TV / Home (hold for Control Center), Siri (hold to speak)
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -395,18 +380,19 @@ private fun RemotePrimaryPane(
         },
         modifier = Modifier.weight(1f),
       )
-      RemoteActionPill(
-        icon = Icons.Rounded.Tune,
-        label = "Control",
-        contentDescription = "Control Center",
+      SiriPushToTalkPill(
         enabled = connected,
-        onClick = {
-          tapHaptic()
-          viewModel.openControlCenter()
-        },
-        onLongClick = {
+        listening = session.siriListening,
+        audioLevel = session.siriAudioLevel,
+        hasMicPermission = hasMicPermission,
+        onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+        onStartSiri = {
           tapHaptic(long = true)
-          viewModel.pressButton(RemoteButton.Screensaver)
+          viewModel.startSiri()
+        },
+        onStopSiri = {
+          tapHaptic()
+          viewModel.stopSiri()
         },
         modifier = Modifier.weight(1f),
       )
@@ -663,6 +649,82 @@ private fun RemoteActionPill(
       if (label != null) {
         Text(text = label, style = MaterialTheme.typography.labelLarge)
       }
+    }
+  }
+}
+
+@Composable
+private fun SiriPushToTalkPill(
+  enabled: Boolean,
+  listening: Boolean,
+  audioLevel: Float,
+  hasMicPermission: Boolean,
+  onRequestMicPermission: () -> Unit,
+  onStartSiri: () -> Unit,
+  onStopSiri: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val shape = RoundedCornerShape(28.dp)
+  val targetBg =
+    when {
+      !enabled -> MaterialTheme.colorScheme.surfaceContainerLow
+      listening ->
+        MaterialTheme.colorScheme.primary.copy(
+          alpha = (0.82f + audioLevel * 0.18f).coerceIn(0.82f, 1f),
+        )
+      else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+  val containerColor by animateColorAsState(targetValue = targetBg, label = "siri-bg")
+  val contentColor =
+    when {
+      !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+      listening -> MaterialTheme.colorScheme.onPrimary
+      else -> MaterialTheme.colorScheme.onSurface
+    }
+
+  Surface(
+    shape = shape,
+    color = containerColor,
+    contentColor = contentColor,
+    modifier =
+      modifier
+        .height(56.dp)
+        .clip(shape)
+        .semantics { contentDescription = if (listening) "Listening for Siri" else "Hold for Siri" }
+        .pointerInput(enabled, hasMicPermission) {
+          if (!enabled) return@pointerInput
+          awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            if (!hasMicPermission) {
+              waitForUpOrCancellation()
+              onRequestMicPermission()
+              return@awaitEachGesture
+            }
+            onStartSiri()
+            try {
+              waitForUpOrCancellation()
+            } finally {
+              onStopSiri()
+            }
+          }
+        },
+  ) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.padding(horizontal = 12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Mic,
+        contentDescription = null,
+        modifier = Modifier.size(22.dp),
+      )
+      Text(
+        text = if (listening) "Listening" else "Siri",
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

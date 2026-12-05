@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ActiveSessionSnapshot(
   val activeDevice: SavedAppleTv? = null,
@@ -27,6 +29,8 @@ data class ActiveSessionSnapshot(
   val volumeLevel: Float? = null,
   val supportsAbsoluteVolume: Boolean = false,
   val captionsEnabled: Boolean? = null,
+  val siriListening: Boolean = false,
+  val siriAudioLevel: Float = 0f,
   val apps: List<AppEntry> = emptyList(),
   val appsLoading: Boolean = false,
   val accounts: List<UserAccountEntry> = emptyList(),
@@ -60,7 +64,9 @@ class AtvSessionManager(
   private var connectJob: Job? = null
   private var companionEventsJob: Job? = null
   private var airplayEventsJob: Job? = null
+  private var siriJob: Job? = null
   private var lastConnectedId: String? = null
+  private val siriVoiceStreamer = SiriVoiceStreamer()
 
   /**
    * Single FIFO queue for `_hidT` touch events so Press -> Hold -> Release packets are guaranteed
@@ -302,6 +308,9 @@ class AtvSessionManager(
           is CompanionSessionEvent.TextInputStopped -> {
             _state.update { it.copy(textInput = null) }
           }
+          is CompanionSessionEvent.SiriEndpoint -> {
+            stopSiri()
+          }
           is CompanionSessionEvent.MediaControlFlagsChanged -> Unit
           is CompanionSessionEvent.Disconnected -> {
             Log.w(TAG, "Companion disconnected: ${event.reason}")
@@ -323,6 +332,8 @@ class AtvSessionManager(
   }
 
   private suspend fun disconnectInternal() {
+    siriJob?.cancel()
+    siriJob = null
     companionEventsJob?.cancel()
     airplayEventsJob?.cancel()
     companionEventsJob = null
@@ -375,14 +386,52 @@ class AtvSessionManager(
     touchChannel.trySend(TouchPacket(x, y, phase, timestampNs))
   }
 
-  fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long = 160L) {
-    val comp = companion ?: return
-    fireAndForget { comp.swipe(startX, startY, endX, endY, durationMs) }
-  }
-
   fun click() {
     val comp = companion ?: return
     fireAndForget { comp.click() }
+  }
+
+  fun startSiri() {
+    val comp = companion ?: return
+    if (siriJob?.isActive == true) return
+    _state.update { it.copy(siriListening = true, siriAudioLevel = 0f) }
+    siriJob = scope.launch {
+      val audioQueue = Channel<Pair<ByteArray, Float>>(capacity = 64)
+      var senderJob: Job? = null
+      try {
+        comp.hidCommand(down = true, button = RemoteButton.Siri)
+        comp.siriStart()
+        senderJob = launch {
+          for ((packet, gain) in audioQueue) {
+            runCatching { comp.siriAudio(packet, gain, listOf(packet.size)) }
+          }
+        }
+        siriVoiceStreamer.stream(
+          onPacket = { packet, gain ->
+            audioQueue.trySend(packet to gain)
+            _state.update { it.copy(siriAudioLevel = gain) }
+          },
+          onMaxDurationReached = { stopSiri() },
+        )
+      } catch (ex: CancellationException) {
+        throw ex
+      } catch (ex: Exception) {
+        Log.w(TAG, "Siri session failed", ex)
+      } finally {
+        audioQueue.close()
+        senderJob?.cancel()
+        withContext(NonCancellable) {
+          runCatching { comp.siriStop() }
+          runCatching { comp.hidCommand(down = false, button = RemoteButton.Siri) }
+          _state.update { it.copy(siriListening = false, siriAudioLevel = 0f) }
+        }
+      }
+    }
+  }
+
+  fun stopSiri() {
+    siriJob?.cancel()
+    siriJob = null
   }
 
   fun togglePower() {

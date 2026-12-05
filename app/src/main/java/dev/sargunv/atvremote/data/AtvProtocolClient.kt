@@ -11,6 +11,8 @@ sealed interface CompanionSessionEvent {
 
   data object TextInputStopped : CompanionSessionEvent
 
+  data object SiriEndpoint : CompanionSessionEvent
+
   data class MediaControlFlagsChanged(val flags: Long) : CompanionSessionEvent
 
   data class Disconnected(val reason: String) : CompanionSessionEvent
@@ -25,9 +27,13 @@ interface CompanionSession {
 
   suspend fun touch(x: Int, y: Int, phase: TouchPhase, timestampNs: Long? = null)
 
-  suspend fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long)
-
   suspend fun click()
+
+  suspend fun siriStart()
+
+  suspend fun siriAudio(opusData: ByteArray, gain: Float, packetSizes: List<Int>)
+
+  suspend fun siriStop()
 
   suspend fun powerState(): PowerState
 

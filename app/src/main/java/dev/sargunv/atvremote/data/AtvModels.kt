@@ -224,10 +224,3 @@ enum class TouchPhase {
   Release,
   Click,
 }
-
-enum class NavigationMode {
-  /** Unified Clickpad: tap ring/OK + T9-style directional flick swipes. */
-  FlickPad,
-  /** Unified Clickpad: tap ring/OK + continuous tvOS `_hidT` glide swipes. */
-  GlidePad,
-}

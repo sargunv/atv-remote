@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import dev.sargunv.atvremote.data.ActiveSessionSnapshot
 import dev.sargunv.atvremote.data.AtvSessionManager
 import dev.sargunv.atvremote.data.DiscoveredAppleTv
-import dev.sargunv.atvremote.data.NavigationMode
 import dev.sargunv.atvremote.data.PairingHandle
 import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.SavedAppleTv
@@ -145,10 +144,6 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     viewModelScope.launch { sessionManager.deviceStore.removeDevice(deviceId) }
   }
 
-  fun setNavigationMode(mode: NavigationMode) {
-    viewModelScope.launch { sessionManager.deviceStore.setNavigationMode(mode) }
-  }
-
   fun setHapticsEnabled(enabled: Boolean) {
     viewModelScope.launch { sessionManager.deviceStore.setHapticsEnabled(enabled) }
   }
@@ -166,6 +161,10 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     sessionManager.touch(x, y, phase, timestampNs)
 
   fun click() = sessionManager.click()
+
+  fun startSiri() = sessionManager.startSiri()
+
+  fun stopSiri() = sessionManager.stopSiri()
 
   fun togglePower() = sessionManager.togglePower()
 

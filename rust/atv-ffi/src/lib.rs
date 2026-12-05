@@ -261,6 +261,7 @@ pub enum FfiCompanionEvent {
     TextInputStarted { session: FfiTextInputSession },
     TextInputUpdated { session: FfiTextInputSession },
     TextInputStopped,
+    SiriEndpoint,
     Disconnected { reason: String },
 }
 
@@ -438,6 +439,9 @@ impl FfiCompanionClient {
                 Ok(atv::CompanionEvent::TextInputStopped) => {
                     return Some(FfiCompanionEvent::TextInputStopped);
                 }
+                Ok(atv::CompanionEvent::SiriEndpoint) => {
+                    return Some(FfiCompanionEvent::SiriEndpoint);
+                }
                 Ok(atv::CompanionEvent::Disconnected(reason)) => {
                     return Some(FfiCompanionEvent::Disconnected { reason });
                 }
@@ -482,22 +486,30 @@ impl FfiCompanionClient {
         Ok(())
     }
 
-    pub async fn swipe(
+    pub async fn click(&self) -> Result<(), AtvError> {
+        self.client.click().await?;
+        Ok(())
+    }
+
+    pub async fn siri_start(&self) -> Result<(), AtvError> {
+        self.client.siri_start().await?;
+        Ok(())
+    }
+
+    pub async fn siri_audio(
         &self,
-        start_x: u16,
-        start_y: u16,
-        end_x: u16,
-        end_y: u16,
-        duration_ms: u64,
+        opus_data: Vec<u8>,
+        gain: f32,
+        packet_sizes: Vec<u32>,
     ) -> Result<(), AtvError> {
         self.client
-            .swipe(start_x, start_y, end_x, end_y, duration_ms)
+            .siri_audio(opus_data, gain, &packet_sizes)
             .await?;
         Ok(())
     }
 
-    pub async fn click(&self) -> Result<(), AtvError> {
-        self.client.click().await?;
+    pub async fn siri_stop(&self) -> Result<(), AtvError> {
+        self.client.siri_stop().await?;
         Ok(())
     }
 
@@ -569,10 +581,18 @@ impl FfiCompanionClient {
     }
 
     pub async fn set_captions_enabled(&self, enabled: bool) -> Result<(), AtvError> {
+        // Modern tvOS (17+) honors Companion `ToggleCaptions` (`CaptionsEnabled = "YES"/"NO"`);
+        // send both modern `ToggleCaptions` and legacy `_mcc = 13` (`_mcs = 3/1`), matching
+        // Apple's `TVRCRPCompanionLinkClientWrapper sendButtonEvent:`.
+        let modern = self.client.toggle_captions(enabled).await;
         let mode: u64 = if enabled { 3 } else { 1 };
-        self.client
+        let legacy = self
+            .client
             .set_caption_settings(OpackValue::dict([("_mcs", OpackValue::from(mode))]))
-            .await?;
+            .await;
+        if modern.is_err() && legacy.is_err() {
+            modern?;
+        }
         Ok(())
     }
 

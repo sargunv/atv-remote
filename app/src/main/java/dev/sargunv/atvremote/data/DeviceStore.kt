@@ -23,7 +23,6 @@ import kotlinx.serialization.json.Json
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "atv_remote")
 
 data class UserSettings(
-  val navigationMode: NavigationMode = NavigationMode.FlickPad,
   val hapticsEnabled: Boolean = true,
   val backgroundServiceEnabled: Boolean = true,
   val activeDeviceId: String? = null,
@@ -49,15 +48,6 @@ class DeviceStore(private val context: Context) {
   val settings: Flow<UserSettings> =
     context.dataStore.data.map { prefs ->
       UserSettings(
-        navigationMode =
-          when (prefs[KEY_NAV_MODE]) {
-            NavigationMode.GlidePad.name -> NavigationMode.GlidePad
-            NavigationMode.FlickPad.name,
-            "DPad",
-            "Touchpad",
-            null -> NavigationMode.FlickPad
-            else -> NavigationMode.FlickPad
-          },
         hapticsEnabled = prefs[KEY_HAPTICS] ?: true,
         backgroundServiceEnabled = prefs[KEY_BG_SERVICE] ?: true,
         activeDeviceId = prefs[KEY_ACTIVE_DEVICE_ID],
@@ -101,10 +91,6 @@ class DeviceStore(private val context: Context) {
     context.dataStore.edit { it[KEY_ACTIVE_DEVICE_ID] = deviceId }
   }
 
-  suspend fun setNavigationMode(mode: NavigationMode) {
-    context.dataStore.edit { it[KEY_NAV_MODE] = mode.name }
-  }
-
   suspend fun setHapticsEnabled(enabled: Boolean) {
     context.dataStore.edit { it[KEY_HAPTICS] = enabled }
   }
@@ -116,7 +102,6 @@ class DeviceStore(private val context: Context) {
   companion object {
     private val KEY_DEVICES_ENC = stringPreferencesKey("devices_enc_v1")
     private val KEY_ACTIVE_DEVICE_ID = stringPreferencesKey("active_device_id")
-    private val KEY_NAV_MODE = stringPreferencesKey("nav_mode")
     private val KEY_HAPTICS = booleanPreferencesKey("haptics_enabled")
     private val KEY_BG_SERVICE = booleanPreferencesKey("bg_service_enabled")
   }

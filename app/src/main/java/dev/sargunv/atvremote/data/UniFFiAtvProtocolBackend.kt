@@ -87,6 +87,7 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
         is FfiCompanionEvent.TextInputUpdated ->
           emit(CompanionSessionEvent.TextInputUpdated(ev.session.toDomain()))
         FfiCompanionEvent.TextInputStopped -> emit(CompanionSessionEvent.TextInputStopped)
+        FfiCompanionEvent.SiriEndpoint -> emit(CompanionSessionEvent.SiriEndpoint)
         is FfiCompanionEvent.Disconnected -> {
           emit(CompanionSessionEvent.Disconnected(ev.reason))
           break
@@ -113,24 +114,20 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
     }
   }
 
-  override suspend fun swipe(
-    startX: Int,
-    startY: Int,
-    endX: Int,
-    endY: Int,
-    durationMs: Long,
-  ) {
-    inner.swipe(
-      startX.coerceIn(0, 1000).toUShort(),
-      startY.coerceIn(0, 1000).toUShort(),
-      endX.coerceIn(0, 1000).toUShort(),
-      endY.coerceIn(0, 1000).toUShort(),
-      durationMs.coerceAtLeast(16L).toULong(),
-    )
-  }
-
   override suspend fun click() {
     inner.click()
+  }
+
+  override suspend fun siriStart() {
+    inner.siriStart()
+  }
+
+  override suspend fun siriAudio(opusData: ByteArray, gain: Float, packetSizes: List<Int>) {
+    inner.siriAudio(opusData, gain, packetSizes.map { it.toUInt() })
+  }
+
+  override suspend fun siriStop() {
+    inner.siriStop()
   }
 
   override suspend fun powerState(): PowerState = inner.powerState().toDomain()
