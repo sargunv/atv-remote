@@ -240,12 +240,9 @@ class AtvSessionManager(
    * here, so a cancelled session can't touch the next one.
    */
   private suspend fun connectAndServe(device: SavedAppleTv): Boolean {
+    // The selection observer owns `activeDevice`; a session only reports its own progress.
     _state.update {
-      it.copy(
-        activeDevice = device,
-        connectionState = ConnectionState.Connecting,
-        connectionError = null,
-      )
+      it.copy(connectionState = ConnectionState.Connecting, connectionError = null)
     }
 
     val port = resolveCompanionPort(device)
@@ -289,7 +286,9 @@ class AtvSessionManager(
 
         if (device.companionPort != port) {
           try {
-            deviceStore.saveDevice(device.copy(companionPort = port))
+            deviceStore.updateDevice(device.id) {
+              it.copy(host = device.host, companionPort = port)
+            }
           } catch (_: Exception) {}
         }
         refreshAppsAndAccounts()
@@ -311,6 +310,8 @@ class AtvSessionManager(
           } catch (ex: Exception) {
             ex.message
           }
+        // Stop offering this session as soon as its Companion link is gone.
+        session.compareAndSet(live, null)
         airplayJob?.cancel()
 
         Log.w(TAG, "Companion disconnected: $reason")
