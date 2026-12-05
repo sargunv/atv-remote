@@ -4,6 +4,11 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+val atvRemoteVersionName =
+  System.getenv("ATV_REMOTE_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
+val atvRemoteVersionCode = System.getenv("ATV_REMOTE_VERSION_CODE")?.toIntOrNull() ?: 1
+val keystorePath = System.getenv("ATV_REMOTE_KEYSTORE")?.takeIf { it.isNotBlank() }
+
 android {
   namespace = "dev.sargunv.atvremote"
   compileSdk {
@@ -14,10 +19,21 @@ android {
     applicationId = "dev.sargunv.atvremote"
     minSdk = 28
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = atvRemoteVersionCode
+    versionName = atvRemoteVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  signingConfigs {
+    if (keystorePath != null) {
+      create("release") {
+        storeFile = file(keystorePath)
+        storePassword = System.getenv("ATV_REMOTE_KEYSTORE_PASSWORD") ?: ""
+        keyAlias = System.getenv("ATV_REMOTE_KEY_ALIAS") ?: ""
+        keyPassword = System.getenv("ATV_REMOTE_KEY_PASSWORD") ?: ""
+      }
+    }
   }
 
   buildTypes {
@@ -25,6 +41,9 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      if (keystorePath != null) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
   }
 

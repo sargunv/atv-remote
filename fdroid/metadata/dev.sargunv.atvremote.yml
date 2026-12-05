@@ -1,0 +1,18 @@
+Categories:
+  - Multimedia
+  - Connectivity
+License: AGPL-3.0-only
+SourceCode: https://github.com/sargunv/atv-remote
+IssueTracker: https://github.com/sargunv/atv-remote/issues
+Changelog: https://github.com/sargunv/atv-remote/releases
+
+AutoName: ATV Remote
+Summary: Native Material 3 Android remote for Apple TV
+Description: |-
+  Native Android remote control for Apple TV built with Jetpack Compose
+  (Material 3 Expressive) and a Rust Companion Link / AirPlay 2 bridge.
+
+  Features include an eyes-free trackpad and D-pad, Siri push-to-talk voice
+  input, live Now Playing with artwork and scrubber, Apps and Up Next picker,
+  user profile switching, Android Autofill keyboard input, lockscreen media
+  controls, and a Quick Settings tile.

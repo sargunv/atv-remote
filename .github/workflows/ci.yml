@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - run: mise run check
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build Rust UniFFI bindings
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:?ANDROID_NDK_LATEST_HOME is not set}}"
+          mise run rust-android
+      - run: mise run test
+      - run: ./gradlew :app:compileDebugKotlin
+
+  # Replaces the floating snapshot release with this commit's build.
+  snapshot:
+    if: github.event_name == 'push'
+    needs: [lint, test]
+    uses: ./.github/workflows/android-snapshot.yml
+    permissions:
+      contents: write
+    secrets:
+      ATV_REMOTE_KEYSTORE_BASE64: ${{ secrets.ATV_REMOTE_KEYSTORE_BASE64 }}
+      ATV_REMOTE_KEYSTORE_PASSWORD: ${{ secrets.ATV_REMOTE_KEYSTORE_PASSWORD }}
+      ATV_REMOTE_KEY_ALIAS: ${{ secrets.ATV_REMOTE_KEY_ALIAS }}
+      ATV_REMOTE_KEY_PASSWORD: ${{ secrets.ATV_REMOTE_KEY_PASSWORD }}

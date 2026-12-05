@@ -1,0 +1,9 @@
+# fdroidserver's config for the F-Droid repo (.github/workflows/android-fdroid.yml).
+# The workflow adds the signing settings from the repository's Actions secrets.
+repo_url: https://code.sargunv.dev/atv-remote/repo
+repo_name: ATV Remote
+repo_description: >-
+  Releases of ATV Remote, a native Material 3 Android remote for Apple TV. Built
+  and signed by the sargunv/atv-remote GitHub workflows.
+# Keeps the newest three releases in the repo, which is all the workflow downloads.
+archive_older: 3
