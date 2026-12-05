@@ -21,6 +21,9 @@ class FakeBackend : AtvProtocolBackend {
   /** A connect failure for a host and credentials, or null to succeed. */
   var connectFailure: (host: String, credentials: String) -> Exception? = { _, _ -> null }
 
+  /** What AirPlay sessions report as Now Playing. Never-ending by default. */
+  var airplayNowPlaying: Flow<NowPlayingState> = flow { awaitCancellation() }
+
   /** Configure the next sessions' data, keyed by host. */
   var configure: (FakeCompanion) -> Unit = {}
 
@@ -57,7 +60,7 @@ class FakeBackend : AtvProtocolBackend {
     clientName: String,
   ): AirPlaySession {
     log += "airplay connected $host"
-    return FakeAirPlay(host, log)
+    return FakeAirPlay(host, log, airplayNowPlaying)
   }
 
   override suspend fun startCompanionPairing(host: String, port: Int): PairingHandle =
@@ -124,8 +127,6 @@ class FakeCompanion(
 
   override suspend fun switchAccount(accountId: String) {}
 
-  override suspend fun getVolume(): Float? = null
-
   override suspend fun setVolume(level: Float) {}
 
   override suspend fun skipBy(seconds: Double) {}
@@ -144,13 +145,9 @@ class FakeCompanion(
 
   override suspend fun markAsWatched(mediaIdentifier: String) {}
 
-  override suspend fun addToUpNext(mediaIdentifier: String) {}
-
   override suspend fun removeFromUpNext(mediaIdentifier: String) {}
 
   override suspend fun fetchSiriRemoteInfo(): SiriRemoteStatus? = null
-
-  override suspend fun toggleFindingMode(enabled: Boolean) {}
 
   override suspend fun currentTextInput(): TextInputSession? = null
 
@@ -171,8 +168,11 @@ class FakeCompanion(
   }
 }
 
-class FakeAirPlay(val host: String, private val log: MutableList<String>) : AirPlaySession {
-  override val nowPlaying: Flow<NowPlayingState> = flow { awaitCancellation() }
+class FakeAirPlay(
+  val host: String,
+  private val log: MutableList<String>,
+  override val nowPlaying: Flow<NowPlayingState>,
+) : AirPlaySession {
 
   override suspend fun play() {
     log += "airplay play $host"
@@ -183,8 +183,6 @@ class FakeAirPlay(val host: String, private val log: MutableList<String>) : AirP
   }
 
   override suspend fun togglePlayPause() {}
-
-  override suspend fun stop() {}
 
   override suspend fun nextTrack() {
     log += "airplay next $host"
@@ -199,8 +197,6 @@ class FakeAirPlay(val host: String, private val log: MutableList<String>) : AirP
   override suspend fun seekTo(seconds: Double) {}
 
   override suspend fun setVolume(level: Float) {}
-
-  override suspend fun requestArtwork(width: Int, height: Int) {}
 
   override suspend fun close() {
     log += "airplay close $host"

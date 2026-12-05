@@ -55,8 +55,6 @@ interface CompanionSession {
 
   suspend fun switchAccount(accountId: String)
 
-  suspend fun getVolume(): Float?
-
   suspend fun setVolume(level: Float)
 
   suspend fun skipBy(seconds: Double)
@@ -75,13 +73,9 @@ interface CompanionSession {
 
   suspend fun markAsWatched(mediaIdentifier: String)
 
-  suspend fun addToUpNext(mediaIdentifier: String)
-
   suspend fun removeFromUpNext(mediaIdentifier: String)
 
   suspend fun fetchSiriRemoteInfo(): SiriRemoteStatus?
-
-  suspend fun toggleFindingMode(enabled: Boolean)
 
   suspend fun currentTextInput(): TextInputSession?
 
@@ -109,8 +103,6 @@ interface AirPlaySession {
 
   suspend fun togglePlayPause()
 
-  suspend fun stop()
-
   suspend fun nextTrack()
 
   suspend fun previousTrack()
@@ -122,8 +114,6 @@ interface AirPlaySession {
   suspend fun seekTo(seconds: Double)
 
   suspend fun setVolume(level: Float)
-
-  suspend fun requestArtwork(width: Int = 600, height: Int = 600)
 
   suspend fun close()
 }

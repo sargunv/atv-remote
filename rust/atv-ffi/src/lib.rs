@@ -1,6 +1,7 @@
 //! Thin UniFFI bridge exposing the pure-Rust `ratv` crate to Android Kotlin.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{Mutex, broadcast, watch};
 
@@ -800,10 +801,6 @@ impl FfiCompanionClient {
         Ok(())
     }
 
-    pub async fn get_volume(&self) -> Result<f32, AtvError> {
-        Ok(self.client.get_volume().await?)
-    }
-
     pub async fn set_volume(&self, level: f32) -> Result<(), AtvError> {
         self.client.set_volume(level).await?;
         Ok(())
@@ -863,11 +860,6 @@ impl FfiCompanionClient {
         Ok(())
     }
 
-    pub async fn add_to_up_next(&self, media_identifier: String) -> Result<(), AtvError> {
-        self.client.add_to_up_next(&media_identifier).await?;
-        Ok(())
-    }
-
     pub async fn remove_from_up_next(&self, media_identifier: String) -> Result<(), AtvError> {
         self.client.remove_from_up_next(&media_identifier).await?;
         Ok(())
@@ -875,11 +867,6 @@ impl FfiCompanionClient {
 
     pub async fn fetch_siri_remote_info(&self) -> Result<Option<FfiSiriRemoteInfo>, AtvError> {
         Ok(self.client.fetch_siri_remote_info().await?.map(Into::into))
-    }
-
-    pub async fn toggle_finding_mode(&self, enabled: bool) -> Result<(), AtvError> {
-        self.client.toggle_finding_mode(enabled).await?;
-        Ok(())
     }
 
     pub async fn current_text_input(&self) -> Option<FfiTextInputSession> {
@@ -917,8 +904,10 @@ impl FfiCompanionClient {
         Ok(())
     }
 
+    /// Say goodbye to the Apple TV, but don't wait long: a TV that dropped off the network never
+    /// answers, and the app is waiting on this to connect the next device.
     pub async fn disconnect(&self) {
-        let _ = self.client.disconnect().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.client.disconnect()).await;
     }
 }
 
@@ -1025,11 +1014,6 @@ impl FfiAirPlayClient {
         Ok(())
     }
 
-    pub async fn stop(&self) -> Result<(), AtvError> {
-        self.client.send_command(ratv::MrpCommand::Stop).await?;
-        Ok(())
-    }
-
     pub async fn next_track(&self) -> Result<(), AtvError> {
         self.client
             .send_command(ratv::MrpCommand::NextTrack)
@@ -1062,11 +1046,6 @@ impl FfiAirPlayClient {
         self.client
             .send_command(ratv::MrpCommand::SeekToPosition(seconds))
             .await?;
-        Ok(())
-    }
-
-    pub async fn request_artwork(&self, width: f64, height: f64) -> Result<(), AtvError> {
-        let _ = self.client.fetch_artwork(width, height).await?;
         Ok(())
     }
 

@@ -67,9 +67,10 @@ internal class DeviceSession(
     private set
 
   @Volatile private var hasAirPlayNowPlaying = false
-  private var siriJob: Job? = null
-  private var siriRelease: CompletableDeferred<Unit>? = null
-  private var siriEndpoint: CompletableDeferred<Unit>? = null
+  // Written from UI calls and read from Companion events, which run on different threads.
+  @Volatile private var siriJob: Job? = null
+  @Volatile private var siriRelease: CompletableDeferred<Unit>? = null
+  @Volatile private var siriEndpoint: CompletableDeferred<Unit>? = null
 
   fun update(transform: (SessionData) -> SessionData) = _data.update(transform)
 
@@ -115,12 +116,14 @@ internal class DeviceSession(
         val ap = connect()
         airplay = ap
         ap.nowPlaying.collect { np ->
-          hasAirPlayNowPlaying = true
+          // AirPlay takes over Now Playing once it reports something; until then (no MRP player,
+          // or the initial empty update) Companion's info stays.
+          if (np.hasContent) hasAirPlayNowPlaying = true
           // Absolute volume is gated strictly by MRP VolumeCapabilities (HomePod / AirPlay
           // speakers), never by Companion _iMC, which reports true for relative-only HDMI-CEC TVs.
           _data.update {
             it.copy(
-              nowPlaying = np,
+              nowPlaying = if (hasAirPlayNowPlaying) np else it.nowPlaying,
               supportsAbsoluteVolume = np.supportsAbsoluteVolume,
               volumeLevel = if (np.supportsAbsoluteVolume) np.volumeLevel else null,
             )
@@ -147,10 +150,11 @@ internal class DeviceSession(
       ex.message
     }
 
-  /** Stop everything this session started, then close its handles. */
+  /**
+   * Stop everything this session started, then close its handles. Cancelling the session's job also
+   * ends a Siri session, whose cleanup releases the Siri button before the link closes.
+   */
   suspend fun close() {
-    siriRelease?.complete(Unit)
-    siriEndpoint?.complete(Unit)
     job.cancelAndJoin()
     try {
       airplay?.close()

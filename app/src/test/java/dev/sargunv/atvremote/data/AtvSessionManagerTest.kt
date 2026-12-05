@@ -1,6 +1,8 @@
 package dev.sargunv.atvremote.data
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -248,6 +250,20 @@ class AtvSessionManagerTest {
     settle()
 
     assertEquals(listOf("com.b"), manager.state.value.apps.map { it.bundleId })
+  }
+
+  @Test
+  fun anEmptyAirPlayUpdateKeepsCompanionNowPlaying() = runTest {
+    backend.configure = { it.nowPlayingInfo = CompanionNowPlayingInfo(title = "From Companion") }
+    backend.airplayNowPlaying = flow {
+      emit(NowPlayingState())
+      awaitCancellation()
+    }
+    val manager =
+      manager(FakeDeviceStore(tv("a", airplayCredentials = "ap-a"), activeDeviceId = "a"))
+    settle()
+
+    assertEquals("From Companion", manager.state.value.nowPlaying.title)
   }
 
   private companion object {

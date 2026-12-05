@@ -61,20 +61,14 @@ private class CompanionPairingHandle(private val inner: FfiCompanionPairing) : P
   override suspend fun finish(pin: String, clientName: String): String =
     inner.finish(pin, clientName)
 
-  override suspend fun cancel() {
-    inner.cancel()
-    inner.close()
-  }
+  override suspend fun cancel() = inner.use { it.cancel() }
 }
 
 private class AirPlayPairingHandle(private val inner: FfiAirPlayPairing) : PairingHandle {
   override suspend fun finish(pin: String, clientName: String): String =
     inner.finish(pin, clientName)
 
-  override suspend fun cancel() {
-    inner.cancel()
-    inner.close()
-  }
+  override suspend fun cancel() = inner.use { it.cancel() }
 }
 
 private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : CompanionSession {
@@ -158,8 +152,6 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
 
   override suspend fun switchAccount(accountId: String) = inner.switchAccount(accountId)
 
-  override suspend fun getVolume(): Float? = runCatching { inner.getVolume() }.getOrNull()
-
   override suspend fun setVolume(level: Float) = inner.setVolume(level)
 
   override suspend fun skipBy(seconds: Double) = inner.skipBy(seconds)
@@ -182,15 +174,11 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
 
   override suspend fun markAsWatched(mediaIdentifier: String) = inner.markAsWatched(mediaIdentifier)
 
-  override suspend fun addToUpNext(mediaIdentifier: String) = inner.addToUpNext(mediaIdentifier)
-
   override suspend fun removeFromUpNext(mediaIdentifier: String) =
     inner.removeFromUpNext(mediaIdentifier)
 
   override suspend fun fetchSiriRemoteInfo(): SiriRemoteStatus? =
     inner.fetchSiriRemoteInfo()?.toDomain()
-
-  override suspend fun toggleFindingMode(enabled: Boolean) = inner.toggleFindingMode(enabled)
 
   override suspend fun currentTextInput(): TextInputSession? = inner.currentTextInput()?.toDomain()
 
@@ -208,10 +196,7 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
 
   override suspend fun textInputSubmit() = inner.textInputSubmit()
 
-  override suspend fun close() {
-    inner.disconnect()
-    inner.close()
-  }
+  override suspend fun close() = inner.use { it.disconnect() }
 }
 
 private class UniFFiAirPlaySession(private val inner: FfiAirPlayClient) : AirPlaySession {
@@ -228,8 +213,6 @@ private class UniFFiAirPlaySession(private val inner: FfiAirPlayClient) : AirPla
 
   override suspend fun togglePlayPause() = inner.togglePlayPause()
 
-  override suspend fun stop() = inner.stop()
-
   override suspend fun nextTrack() = inner.nextTrack()
 
   override suspend fun previousTrack() = inner.previousTrack()
@@ -242,14 +225,7 @@ private class UniFFiAirPlaySession(private val inner: FfiAirPlayClient) : AirPla
 
   override suspend fun setVolume(level: Float) = inner.setVolume(level)
 
-  override suspend fun requestArtwork(width: Int, height: Int) {
-    inner.requestArtwork(width.toDouble(), height.toDouble())
-  }
-
-  override suspend fun close() {
-    inner.disconnect()
-    inner.close()
-  }
+  override suspend fun close() = inner.use { it.disconnect() }
 }
 
 private fun RemoteButton.toFfi(): FfiRemoteButton =
