@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -37,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,19 +44,18 @@ import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.SiriRemoteStatus
 import dev.sargunv.atvremote.data.UserSettings
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TvControlsSheet(
   connected: Boolean,
-  captionsEnabled: Boolean?,
   reduceLoudSoundsEnabled: Boolean?,
   lightAppearanceEnabled: Boolean?,
   guideSupported: Boolean,
   siriRemoteInfo: SiriRemoteStatus?,
   settings: UserSettings,
   onDismiss: () -> Unit,
-  onSetCaptions: (Boolean) -> Unit,
   onSetReduceLoudSounds: (Boolean) -> Unit,
   onSetLightAppearance: (Boolean) -> Unit,
   onOpenControlCenter: () -> Unit,
@@ -68,6 +67,16 @@ fun TvControlsSheet(
   onSetInterceptSystemBack: (Boolean) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  val dismissAnimated: () -> Unit = {
+    scope
+      .launch { sheetState.hide() }
+      .invokeOnCompletion {
+        if (!sheetState.isVisible) {
+          onDismiss()
+        }
+      }
+  }
 
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
@@ -94,17 +103,6 @@ fun TvControlsSheet(
             text = "Audio & display",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-
-          BinarySettingRow(
-            icon = Icons.Rounded.ClosedCaption,
-            title = "Subtitles & captions",
-            leftLabel = "Off",
-            rightLabel = "On",
-            selectedRight = captionsEnabled,
-            enabled = connected,
-            onSelectLeft = { onSetCaptions(false) },
-            onSelectRight = { onSetCaptions(true) },
           )
 
           BinarySettingRow(
@@ -156,7 +154,7 @@ fun TvControlsSheet(
             FilledTonalButton(
               onClick = {
                 onOpenControlCenter()
-                onDismiss()
+                dismissAnimated()
               },
               enabled = connected,
               modifier = Modifier.weight(1f),
@@ -168,7 +166,7 @@ fun TvControlsSheet(
             FilledTonalButton(
               onClick = {
                 onTriggerScreensaver()
-                onDismiss()
+                dismissAnimated()
               },
               enabled = connected,
               modifier = Modifier.weight(1f),

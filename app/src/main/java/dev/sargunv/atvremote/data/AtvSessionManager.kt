@@ -30,8 +30,6 @@ data class ActiveSessionSnapshot(
   val textInput: TextInputSession? = null,
   val volumeLevel: Float? = null,
   val supportsAbsoluteVolume: Boolean = false,
-  val captionsEnabled: Boolean? = null,
-  val hasValidCaptionOptions: Boolean? = null,
   val reduceLoudSoundsEnabled: Boolean? = null,
   val lightAppearanceEnabled: Boolean? = null,
   val guideSupported: Boolean = false,
@@ -235,9 +233,6 @@ class AtvSessionManager(
         val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
         val initialText = runCatching { comp.currentTextInput() }.getOrNull()
         val initialCompanionNp = runCatching { comp.fetchNowPlayingInfo() }.getOrNull()
-        val initialCaptions =
-          initialCompanionNp?.captionsEnabled
-            ?: runCatching { comp.getCaptionsEnabled() }.getOrNull()
         val initialGuideSupported = runCatching { comp.fetchSupportedActions() }.getOrDefault(false)
         val initialRemoteInfo = runCatching { comp.fetchSiriRemoteInfo() }.getOrNull()
 
@@ -259,8 +254,6 @@ class AtvSessionManager(
             // HDMI-CEC TVs where SetVolume is a no-op).
             supportsAbsoluteVolume = false,
             volumeLevel = null,
-            captionsEnabled = initialCaptions,
-            hasValidCaptionOptions = initialCompanionNp?.hasValidCaptionOptions,
             guideSupported = initialGuideSupported,
             siriRemoteInfo = initialRemoteInfo,
           )
@@ -354,9 +347,6 @@ class AtvSessionManager(
                 }
               current.copy(
                 nowPlaying = updatedNp,
-                captionsEnabled = info.captionsEnabled ?: current.captionsEnabled,
-                hasValidCaptionOptions =
-                  info.hasValidCaptionOptions ?: current.hasValidCaptionOptions,
               )
             }
           }
@@ -752,17 +742,6 @@ class AtvSessionManager(
       }
       companion?.setVolume(clamped)
     }
-  }
-
-  fun toggleCaptions() {
-    val next = !(_state.value.captionsEnabled ?: false)
-    setCaptionsEnabled(next)
-  }
-
-  fun setCaptionsEnabled(enabled: Boolean) {
-    val comp = companion ?: return
-    _state.update { it.copy(captionsEnabled = enabled) }
-    fireAndForget { comp.setCaptionsEnabled(enabled) }
   }
 
   fun setReduceLoudSounds(enabled: Boolean) {

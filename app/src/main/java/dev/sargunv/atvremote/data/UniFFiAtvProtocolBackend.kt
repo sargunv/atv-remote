@@ -164,13 +164,6 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
 
   override suspend fun skipBy(seconds: Double) = inner.skipBy(seconds)
 
-  override suspend fun getCaptionsEnabled(): Boolean? = runCatching {
-    inner.getCaptionsEnabled()
-  }
-    .getOrNull()
-
-  override suspend fun setCaptionsEnabled(enabled: Boolean) = inner.setCaptionsEnabled(enabled)
-
   override suspend fun toggleReduceLoudSounds(enabled: Boolean) =
     inner.toggleReduceLoudSounds(enabled)
 

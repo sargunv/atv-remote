@@ -720,33 +720,6 @@ impl FfiCompanionClient {
         Ok(())
     }
 
-    pub async fn get_captions_enabled(&self) -> Result<Option<bool>, AtvError> {
-        if let Ok(setting) = self.client.get_caption_setting().await {
-            return Ok(Some(setting.is_enabled()));
-        }
-        if let Ok(Some(np)) = self.client.fetch_now_playing_info().await {
-            return Ok(np.captions_enabled);
-        }
-        Ok(None)
-    }
-
-    pub async fn set_captions_enabled(&self, enabled: bool) -> Result<(), AtvError> {
-        // Match Apple's `TVRCRPCompanionLinkClientWrapper sendButtonEvent:`:
-        // send BOTH modern `MediaControlCommand` (`MediaCaptionSetting = 2 (On) / 3 (Off)`,
-        // with legacy `_mcc` fallback) AND `ToggleCaptions` (`CaptionsEnabled = "YES"/"NO"`).
-        let setting = if enabled {
-            atv::CaptionSetting::On
-        } else {
-            atv::CaptionSetting::Off
-        };
-        let media_cmd = self.client.set_caption_setting(setting).await;
-        let toggle = self.client.toggle_captions(enabled).await;
-        if media_cmd.is_err() && toggle.is_err() {
-            media_cmd?;
-        }
-        Ok(())
-    }
-
     pub async fn toggle_reduce_loud_sounds(&self, enabled: bool) -> Result<(), AtvError> {
         self.client.toggle_reduce_loud_sounds(enabled).await?;
         Ok(())

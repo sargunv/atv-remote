@@ -147,10 +147,7 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun closeNowPlayingSheet() = sheetState.update { it.copy(nowPlaying = false) }
 
   fun selectDevice(deviceId: String) {
-    viewModelScope.launch {
-      sessionManager.deviceStore.setActiveDeviceId(deviceId)
-      sheetState.update { it.copy(devices = false) }
-    }
+    viewModelScope.launch { sessionManager.deviceStore.setActiveDeviceId(deviceId) }
   }
 
   fun removeDevice(deviceId: String) {
@@ -205,10 +202,6 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
 
   fun setVolume(level: Float) = sessionManager.setVolume(level)
 
-  fun toggleCaptions() = sessionManager.toggleCaptions()
-
-  fun setCaptionsEnabled(enabled: Boolean) = sessionManager.setCaptionsEnabled(enabled)
-
   fun setReduceLoudSounds(enabled: Boolean) = sessionManager.setReduceLoudSounds(enabled)
 
   fun setSystemAppearanceLight(light: Boolean) = sessionManager.setSystemAppearanceLight(light)
@@ -219,20 +212,14 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
 
   fun refreshUpNext(loadMore: Boolean = false) = sessionManager.refreshUpNext(loadMore)
 
-  fun playUpNext(item: UpNextEntry) {
-    sessionManager.playUpNext(item)
-    sheetState.update { it.copy(apps = false) }
-  }
+  fun playUpNext(item: UpNextEntry) = sessionManager.playUpNext(item)
 
   fun markUpNextAsWatched(mediaIdentifier: String) =
     sessionManager.markUpNextAsWatched(mediaIdentifier)
 
   fun removeFromUpNext(mediaIdentifier: String) = sessionManager.removeFromUpNext(mediaIdentifier)
 
-  fun launchApp(bundleId: String) {
-    sessionManager.launchApp(bundleId)
-    sheetState.update { it.copy(apps = false) }
-  }
+  fun launchApp(bundleId: String) = sessionManager.launchApp(bundleId)
 
   fun switchAccount(accountId: String) = sessionManager.switchAccount(accountId)
 

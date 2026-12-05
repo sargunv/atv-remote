@@ -45,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.DiscoveredAppleTv
 import dev.sargunv.atvremote.data.SavedAppleTv
 import dev.sargunv.atvremote.ui.PairingStep
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +89,16 @@ fun DeviceAndPairingSheet(
   onReconnect: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  val dismissAnimated: () -> Unit = {
+    scope
+      .launch { sheetState.hide() }
+      .invokeOnCompletion {
+        if (!sheetState.isVisible) {
+          onDismiss()
+        }
+      }
+  }
   var importTarget by remember { mutableStateOf<DiscoveredAppleTv?>(null) }
   var showManualImport by remember { mutableStateOf(false) }
 
@@ -134,6 +146,7 @@ fun DeviceAndPairingSheet(
               modifier =
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable {
                   onSelectDevice(device.id)
+                  dismissAnimated()
                 },
             ) {
               ListItem(

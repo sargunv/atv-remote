@@ -61,10 +61,6 @@ interface CompanionSession {
 
   suspend fun skipBy(seconds: Double)
 
-  suspend fun getCaptionsEnabled(): Boolean?
-
-  suspend fun setCaptionsEnabled(enabled: Boolean)
-
   suspend fun toggleReduceLoudSounds(enabled: Boolean)
 
   suspend fun toggleSystemAppearance(light: Boolean)

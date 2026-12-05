@@ -37,8 +37,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Keyboard
@@ -188,7 +186,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                   nowPlaying = session.nowPlaying,
                   volumeLevel = session.volumeLevel,
                   supportsAbsoluteVolume = session.supportsAbsoluteVolume,
-                  captionsEnabled = session.captionsEnabled,
                   onTogglePlayPause = viewModel::togglePlayPause,
                   onSkipBackward = viewModel::skipBackward,
                   onSkipForward = viewModel::skipForward,
@@ -196,7 +193,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                   onNextTrack = viewModel::nextTrack,
                   onSeekTo = viewModel::seekTo,
                   onSetVolume = viewModel::setVolume,
-                  onToggleCaptions = viewModel::toggleCaptions,
                 )
               }
             }
@@ -258,14 +254,12 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
   if (ui.showControlsSheet) {
     TvControlsSheet(
       connected = connected,
-      captionsEnabled = session.captionsEnabled,
       reduceLoudSoundsEnabled = session.reduceLoudSoundsEnabled,
       lightAppearanceEnabled = session.lightAppearanceEnabled,
       guideSupported = session.guideSupported,
       siriRemoteInfo = session.siriRemoteInfo,
       settings = ui.settings,
       onDismiss = viewModel::closeControlsSheet,
-      onSetCaptions = viewModel::setCaptionsEnabled,
       onSetReduceLoudSounds = viewModel::setReduceLoudSounds,
       onSetLightAppearance = viewModel::setSystemAppearanceLight,
       onOpenControlCenter = viewModel::openControlCenter,
@@ -297,7 +291,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       nowPlaying = session.nowPlaying,
       volumeLevel = session.volumeLevel,
       supportsAbsoluteVolume = session.supportsAbsoluteVolume,
-      captionsEnabled = session.captionsEnabled,
       onDismiss = viewModel::closeNowPlayingSheet,
       onTogglePlayPause = viewModel::togglePlayPause,
       onSkipBackward = viewModel::skipBackward,
@@ -306,7 +299,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onNextTrack = viewModel::nextTrack,
       onSeekTo = viewModel::seekTo,
       onSetVolume = viewModel::setVolume,
-      onToggleCaptions = viewModel::toggleCaptions,
     )
   }
 }
@@ -596,7 +588,7 @@ private fun RemotePrimaryPane(
       )
     }
 
-    // Row 3: Volume controls + Captions
+    // Row 3: Volume controls
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -627,19 +619,6 @@ private fun RemotePrimaryPane(
             modifier = Modifier.padding(horizontal = 12.dp),
           )
         }
-      } else {
-        RemoteActionPill(
-          icon =
-            if (session.captionsEnabled == true) Icons.Rounded.ClosedCaption
-            else Icons.Rounded.ClosedCaptionDisabled,
-          label = "CC",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.toggleCaptions()
-          },
-          modifier = Modifier.weight(1f),
-        )
       }
 
       RemoteActionPill(

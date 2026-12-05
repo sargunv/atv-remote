@@ -20,8 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -32,7 +30,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -186,7 +183,6 @@ fun NowPlayingDetailSheet(
   nowPlaying: NowPlayingState,
   volumeLevel: Float?,
   supportsAbsoluteVolume: Boolean,
-  captionsEnabled: Boolean?,
   onDismiss: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onSkipBackward: () -> Unit,
@@ -195,7 +191,6 @@ fun NowPlayingDetailSheet(
   onNextTrack: () -> Unit,
   onSeekTo: (Double) -> Unit,
   onSetVolume: (Float) -> Unit,
-  onToggleCaptions: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(
@@ -206,7 +201,6 @@ fun NowPlayingDetailSheet(
       nowPlaying = nowPlaying,
       volumeLevel = volumeLevel,
       supportsAbsoluteVolume = supportsAbsoluteVolume,
-      captionsEnabled = captionsEnabled,
       onTogglePlayPause = onTogglePlayPause,
       onSkipBackward = onSkipBackward,
       onSkipForward = onSkipForward,
@@ -214,7 +208,6 @@ fun NowPlayingDetailSheet(
       onNextTrack = onNextTrack,
       onSeekTo = onSeekTo,
       onSetVolume = onSetVolume,
-      onToggleCaptions = onToggleCaptions,
       modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).padding(bottom = 24.dp),
     )
   }
@@ -225,7 +218,6 @@ fun NowPlayingDetailContent(
   nowPlaying: NowPlayingState,
   volumeLevel: Float?,
   supportsAbsoluteVolume: Boolean,
-  captionsEnabled: Boolean?,
   onTogglePlayPause: () -> Unit,
   onSkipBackward: () -> Unit,
   onSkipForward: () -> Unit,
@@ -233,7 +225,6 @@ fun NowPlayingDetailContent(
   onNextTrack: () -> Unit,
   onSeekTo: (Double) -> Unit,
   onSetVolume: (Float) -> Unit,
-  onToggleCaptions: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val artworkBitmap =
@@ -413,24 +404,6 @@ fun NowPlayingDetailContent(
           modifier = Modifier.width(38.dp),
         )
       }
-    }
-
-    FilledTonalButton(onClick = onToggleCaptions) {
-      Icon(
-        imageVector =
-          if (captionsEnabled == true) Icons.Rounded.ClosedCaption
-          else Icons.Rounded.ClosedCaptionDisabled,
-        contentDescription = null,
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(Modifier.width(8.dp))
-      Text(
-        when (captionsEnabled) {
-          true -> "Captions on"
-          false -> "Captions off"
-          null -> "Toggle captions"
-        },
-      )
     }
   }
 }

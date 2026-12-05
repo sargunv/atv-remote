@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import dev.sargunv.atvremote.data.AppEntry
 import dev.sargunv.atvremote.data.UpNextEntry
 import dev.sargunv.atvremote.data.UserAccountEntry
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @OptIn(
   ExperimentalMaterial3Api::class,
@@ -109,6 +111,16 @@ fun AppsAndProfilesSheet(
   onRefreshUpNext: (Boolean) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  val dismissAnimated: () -> Unit = {
+    scope
+      .launch { sheetState.hide() }
+      .invokeOnCompletion {
+        if (!sheetState.isVisible) {
+          onDismiss()
+        }
+      }
+  }
   var selectedTab by remember { mutableIntStateOf(0) }
   var query by remember { mutableStateOf("") }
 
@@ -247,7 +259,10 @@ fun AppsAndProfilesSheet(
               AppTile(
                 app = app,
                 iconBytes = appIcons[app.bundleId] ?: app.iconBytes,
-                onClick = { onLaunchApp(app.bundleId) },
+                onClick = {
+                  onLaunchApp(app.bundleId)
+                  dismissAnimated()
+                },
               )
             }
           }
@@ -258,7 +273,10 @@ fun AppsAndProfilesSheet(
           artwork = upNextArtwork,
           paginationToken = upNextPaginationToken,
           loading = loadingUpNext,
-          onPlay = onPlayUpNext,
+          onPlay = { item ->
+            onPlayUpNext(item)
+            dismissAnimated()
+          },
           onMarkWatched = onMarkWatched,
           onRemove = onRemoveFromUpNext,
           onLoadMore = { onRefreshUpNext(true) },
