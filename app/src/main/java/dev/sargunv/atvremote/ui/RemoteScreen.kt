@@ -35,14 +35,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -113,9 +111,20 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       ui.showNowPlayingSheet ||
       (ui.showKeyboardSheet && !isWideLayout)
 
+  // On wide/foldable screens, system Back closes the inline keyboard pane back to Now Playing.
+  BackHandler(enabled = isWideLayout && ui.showKeyboardSheet && !anyModalSheetOpen) {
+    viewModel.closeKeyboardSheet()
+  }
+
   // Opt-in setting: when enabled, Android's system Back gesture/button sends Back (Menu) to TV
   // instead of leaving the app while on the root remote screen.
-  BackHandler(enabled = connected && ui.settings.interceptSystemBack && !anyModalSheetOpen) {
+  BackHandler(
+    enabled =
+      connected &&
+        ui.settings.interceptSystemBack &&
+        !anyModalSheetOpen &&
+        !(isWideLayout && ui.showKeyboardSheet),
+  ) {
     if (ui.settings.hapticsEnabled) {
       view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
@@ -130,10 +139,17 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
         connectionState = session.connectionState,
         powerState = session.powerState,
         hasActiveTextInput = session.textInput != null,
+        isKeyboardPaneOpen = isWideLayout && ui.showKeyboardSheet,
         onOpenDevices = viewModel::openDeviceSheet,
         onOpenApps = viewModel::openAppsSheet,
         onOpenControls = viewModel::openControlsSheet,
-        onOpenKeyboard = viewModel::openKeyboardSheet,
+        onToggleKeyboard = {
+          if (isWideLayout && ui.showKeyboardSheet) {
+            viewModel.closeKeyboardSheet()
+          } else {
+            viewModel.openKeyboardSheet()
+          }
+        },
         onTogglePower = viewModel::togglePower,
       )
     },
@@ -172,7 +188,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
               modifier = Modifier.fillMaxSize().padding(20.dp),
               verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-              if (session.textInput != null || ui.showKeyboardSheet) {
+              if (ui.showKeyboardSheet) {
                 TvKeyboardContent(
                   session = session.textInput,
                   onInsertText = viewModel::insertText,
@@ -180,6 +196,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
                   onSetText = viewModel::setText,
                   onClearText = viewModel::clearText,
                   onSubmit = viewModel::submitText,
+                  onClose = viewModel::closeKeyboardSheet,
                 )
               } else {
                 NowPlayingDetailContent(
@@ -256,7 +273,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       connected = connected,
       reduceLoudSoundsEnabled = session.reduceLoudSoundsEnabled,
       lightAppearanceEnabled = session.lightAppearanceEnabled,
-      guideSupported = session.guideSupported,
       siriRemoteInfo = session.siriRemoteInfo,
       settings = ui.settings,
       onDismiss = viewModel::closeControlsSheet,
@@ -264,7 +280,6 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
       onSetLightAppearance = viewModel::setSystemAppearanceLight,
       onOpenControlCenter = viewModel::openControlCenter,
       onTriggerScreensaver = viewModel::triggerScreensaver,
-      onPressButton = { btn -> viewModel.pressButton(btn) },
       onRefreshRemoteInfo = viewModel::refreshSiriRemoteInfo,
       onSetHapticsEnabled = viewModel::setHapticsEnabled,
       onSetBackgroundServiceEnabled = viewModel::setBackgroundServiceEnabled,
@@ -437,46 +452,6 @@ private fun RemotePrimaryPane(
       }
     }
 
-    // Live TV channel/guide bar (shown automatically only when the active Apple TV app reports
-    // `GuideSupportedKey = true`).
-    AnimatedVisibility(visible = connected && session.guideSupported) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        RemoteActionPill(
-          icon = Icons.Rounded.KeyboardArrowDown,
-          label = "Ch −",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.pressButton(RemoteButton.ChannelDecrement)
-          },
-          modifier = Modifier.weight(1f),
-        )
-        RemoteActionPill(
-          icon = Icons.Rounded.LiveTv,
-          label = "Guide",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.pressButton(RemoteButton.Guide)
-          },
-          modifier = Modifier.weight(1.2f),
-        )
-        RemoteActionPill(
-          icon = Icons.Rounded.KeyboardArrowUp,
-          label = "Ch +",
-          enabled = connected,
-          onClick = {
-            tapHaptic()
-            viewModel.pressButton(RemoteButton.ChannelIncrement)
-          },
-          modifier = Modifier.weight(1f),
-        )
-      }
-    }
-
     // Row 1: Back, TV / Home (hold for Control Center), Siri (hold to speak)
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -588,7 +563,7 @@ private fun RemotePrimaryPane(
       )
     }
 
-    // Row 3: Volume controls
+    // Row 3: Volume controls (Vol −, Mute or Slider, Vol +)
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -619,6 +594,18 @@ private fun RemotePrimaryPane(
             modifier = Modifier.padding(horizontal = 12.dp),
           )
         }
+      } else {
+        RemoteActionPill(
+          icon = Icons.AutoMirrored.Rounded.VolumeOff,
+          label = null,
+          contentDescription = "Mute",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            viewModel.pressButton(RemoteButton.Mute)
+          },
+          modifier = Modifier.weight(1f),
+        )
       }
 
       RemoteActionPill(
@@ -632,6 +619,20 @@ private fun RemotePrimaryPane(
         },
         modifier = Modifier.weight(1f),
       )
+
+      if (session.supportsAbsoluteVolume && session.volumeLevel != null) {
+        RemoteActionPill(
+          icon = Icons.AutoMirrored.Rounded.VolumeOff,
+          label = null,
+          contentDescription = "Mute",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            viewModel.pressButton(RemoteButton.Mute)
+          },
+          modifier = Modifier.weight(0.85f),
+        )
+      }
     }
   }
 }
@@ -642,10 +643,11 @@ private fun RemoteTopBar(
   connectionState: ConnectionState,
   powerState: PowerState,
   hasActiveTextInput: Boolean,
+  isKeyboardPaneOpen: Boolean,
   onOpenDevices: () -> Unit,
   onOpenApps: () -> Unit,
   onOpenControls: () -> Unit,
-  onOpenKeyboard: () -> Unit,
+  onToggleKeyboard: () -> Unit,
   onTogglePower: () -> Unit,
 ) {
   Row(
@@ -710,10 +712,10 @@ private fun RemoteTopBar(
         },
       ) {
         FilledTonalIconButton(
-          onClick = onOpenKeyboard,
+          onClick = onToggleKeyboard,
           enabled = deviceName != null,
           colors =
-            if (hasActiveTextInput) {
+            if (hasActiveTextInput || isKeyboardPaneOpen) {
               IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -722,7 +724,11 @@ private fun RemoteTopBar(
               IconButtonDefaults.filledTonalIconButtonColors()
             },
         ) {
-          Icon(Icons.Rounded.Keyboard, contentDescription = "Keyboard and autofill")
+          Icon(
+            Icons.Rounded.Keyboard,
+            contentDescription =
+              if (isKeyboardPaneOpen) "Close keyboard" else "Keyboard and autofill",
+          )
         }
       }
       FilledTonalIconButton(

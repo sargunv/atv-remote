@@ -343,11 +343,8 @@ enum class RemoteButton {
   Sleep,
   Wake,
   PlayPause,
-  ChannelIncrement,
-  ChannelDecrement,
-  Guide,
-  PageUp,
-  PageDown,
+  Mute,
+  Power,
 }
 
 enum class TouchPhase {

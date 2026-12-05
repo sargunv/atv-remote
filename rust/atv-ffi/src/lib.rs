@@ -55,8 +55,8 @@ pub enum FfiRemoteButton {
     ChannelIncrement,
     ChannelDecrement,
     Guide,
-    PageUp,
-    PageDown,
+    Mute,
+    Power,
 }
 
 impl From<FfiRemoteButton> for ratv::RemoteButton {
@@ -79,8 +79,8 @@ impl From<FfiRemoteButton> for ratv::RemoteButton {
             FfiRemoteButton::ChannelIncrement => Self::ChannelIncrement,
             FfiRemoteButton::ChannelDecrement => Self::ChannelDecrement,
             FfiRemoteButton::Guide => Self::Guide,
-            FfiRemoteButton::PageUp => Self::PageUp,
-            FfiRemoteButton::PageDown => Self::PageDown,
+            FfiRemoteButton::Mute => Self::Mute,
+            FfiRemoteButton::Power => Self::Power,
         }
     }
 }

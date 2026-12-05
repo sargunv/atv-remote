@@ -24,7 +24,7 @@ import uniffi.atv_ffi.connectCompanion as ffiConnectCompanion
 import uniffi.atv_ffi.startAirplayPairing
 import uniffi.atv_ffi.startCompanionPairing as ffiStartCompanionPairing
 
-/** Production [AtvProtocolBackend] backed by `domusd`'s pure-Rust `atv` crate via UniFFI. */
+/** Production [AtvProtocolBackend] backed by the pure-Rust `ratv` crate via UniFFI. */
 class UniFFiAtvProtocolBackend : AtvProtocolBackend {
   override suspend fun startCompanionPairing(host: String, port: Int): PairingHandle {
     val handle = ffiStartCompanionPairing(host, port.toUShort())
@@ -268,11 +268,8 @@ private fun RemoteButton.toFfi(): FfiRemoteButton =
     RemoteButton.Sleep -> FfiRemoteButton.SLEEP
     RemoteButton.Wake -> FfiRemoteButton.WAKE
     RemoteButton.PlayPause -> FfiRemoteButton.PLAY_PAUSE
-    RemoteButton.ChannelIncrement -> FfiRemoteButton.CHANNEL_INCREMENT
-    RemoteButton.ChannelDecrement -> FfiRemoteButton.CHANNEL_DECREMENT
-    RemoteButton.Guide -> FfiRemoteButton.GUIDE
-    RemoteButton.PageUp -> FfiRemoteButton.PAGE_UP
-    RemoteButton.PageDown -> FfiRemoteButton.PAGE_DOWN
+    RemoteButton.Mute -> FfiRemoteButton.MUTE
+    RemoteButton.Power -> FfiRemoteButton.POWER
   }
 
 private fun TouchPhase.toFfi(): FfiTouchPhase =

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -43,9 +44,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -92,7 +94,11 @@ fun TvKeyboardBottomSheet(
   onClearText: () -> Unit,
   onSubmit: () -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val sheetState =
+    rememberBottomSheetState(
+      initialValue = SheetValue.Hidden,
+      enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -123,6 +129,7 @@ fun TvKeyboardContent(
   onSetText: (String) -> Unit,
   onClearText: () -> Unit,
   onSubmit: () -> Unit,
+  onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -195,14 +202,33 @@ fun TvKeyboardContent(
         }
       }
 
-      if (isSecure) {
-        AssistChip(
-          onClick = {},
-          label = { Text("Secure") },
-          leadingIcon = {
-            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-          },
-        )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (isSecure) {
+          AssistChip(
+            onClick = {},
+            label = { Text("Secure") },
+            leadingIcon = {
+              Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+            },
+          )
+        }
+        if (onClose != null) {
+          IconButton(
+            onClick = {
+              editTextRef?.let { et ->
+                val imm = context.getSystemService(InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(et.windowToken, 0)
+                et.clearFocus()
+              }
+              onClose()
+            },
+          ) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close keyboard")
+          }
+        }
       }
     }
 

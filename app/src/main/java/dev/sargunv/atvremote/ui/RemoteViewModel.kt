@@ -128,7 +128,9 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
 
   fun openControlsSheet() {
     sheetState.update { it.copy(controls = true) }
-    sessionManager.refreshSiriRemoteInfo()
+    if (sessionManager.state.value.siriRemoteInfo == null) {
+      sessionManager.refreshSiriRemoteInfo()
+    }
   }
 
   fun closeControlsSheet() = sheetState.update { it.copy(controls = false) }
