@@ -1,9 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+
+    <!-- Optically sized 24dp Quick Settings tile & status-bar notification glyph (R=10/r=7.0, 2.3dp channels, bold A-arc Play core) -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M9,2C7.34,2 6,3.34 6,5v14c0,1.66 1.34,3 3,3h6c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3H9zM9,4h6c0.55,0 1,0.45 1,1v14c0,0.55 -0.45,1 -1,1H9c-0.55,0 -1,-0.45 -1,-1V5c0,-0.55 0.45,-1 1,-1zM12,6.5A2.5,2.5 0 1,0 12,11.5A2.5,2.5 0 1,0 12,6.5zM9.75,13.5A1,1 0 1,0 9.75,15.5A1,1 0 1,0 9.75,13.5zM14.25,13.5A1,1 0 1,0 14.25,15.5A1,1 0 1,0 14.25,13.5zM9.75,16.75A1,1 0 1,0 9.75,18.75A1,1 0 1,0 9.75,16.75zM14.25,16.75A1,1 0 1,0 14.25,18.75A1,1 0 1,0 14.25,16.75z" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M5.79,4.16 A10,10 0 0,1 18.21,4.16 L16.07,6.30 A7,7 0 0,0 7.93,6.30 Z M19.84,5.79 A10,10 0 0,1 19.84,18.21 L17.70,16.07 A7,7 0 0,0 17.70,7.93 Z M18.21,19.84 A10,10 0 0,1 5.79,19.84 L7.93,17.70 A7,7 0 0,0 16.07,17.70 Z M4.16,18.21 A10,10 0 0,1 4.16,5.79 L6.30,7.93 A7,7 0 0,0 6.30,16.07 Z M9.62,8.75 L9.62,15.25 A0.5,0.5 0 0,0 10.38,15.68 L16.00,12.43 A0.5,0.5 0 0,0 16.00,11.57 L10.37,8.32 A0.5,0.5 0 0,0 9.62,8.75 Z" />
 </vector>
