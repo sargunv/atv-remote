@@ -6,6 +6,7 @@ import uniffi.atv_ffi.FfiAirPlayClient
 import uniffi.atv_ffi.FfiAirPlayPairing
 import uniffi.atv_ffi.FfiCompanionClient
 import uniffi.atv_ffi.FfiCompanionEvent
+import uniffi.atv_ffi.FfiCompanionNowPlaying
 import uniffi.atv_ffi.FfiCompanionPairing
 import uniffi.atv_ffi.FfiKeyboardType
 import uniffi.atv_ffi.FfiNowPlaying
@@ -13,8 +14,11 @@ import uniffi.atv_ffi.FfiPlaybackState
 import uniffi.atv_ffi.FfiPowerState
 import uniffi.atv_ffi.FfiRemoteButton
 import uniffi.atv_ffi.FfiReturnKeyType
+import uniffi.atv_ffi.FfiSiriRemoteInfo
 import uniffi.atv_ffi.FfiTextInputSession
 import uniffi.atv_ffi.FfiTouchPhase
+import uniffi.atv_ffi.FfiUpNextItem
+import uniffi.atv_ffi.FfiUpNextPage
 import uniffi.atv_ffi.connectAirplay
 import uniffi.atv_ffi.connectCompanion as ffiConnectCompanion
 import uniffi.atv_ffi.startAirplayPairing
@@ -88,6 +92,12 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
           emit(CompanionSessionEvent.TextInputUpdated(ev.session.toDomain()))
         FfiCompanionEvent.TextInputStopped -> emit(CompanionSessionEvent.TextInputStopped)
         FfiCompanionEvent.SiriEndpoint -> emit(CompanionSessionEvent.SiriEndpoint)
+        is FfiCompanionEvent.NowPlayingUpdated ->
+          emit(CompanionSessionEvent.NowPlayingUpdated(ev.info.toDomain()))
+        is FfiCompanionEvent.SupportedActions ->
+          emit(CompanionSessionEvent.SupportedActionsChanged(ev.guideSupported))
+        is FfiCompanionEvent.SiriRemoteInfoUpdated ->
+          emit(CompanionSessionEvent.SiriRemoteInfoUpdated(ev.info.toDomain()))
         is FfiCompanionEvent.Disconnected -> {
           emit(CompanionSessionEvent.Disconnected(ev.reason))
           break
@@ -137,7 +147,9 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
   override suspend fun sleep() = inner.sleep()
 
   override suspend fun appList(): List<AppEntry> =
-    inner.appList().map { AppEntry(bundleId = it.bundleId, name = it.name) }
+    inner.appList().map {
+      AppEntry(bundleId = it.bundleId, name = it.name, iconBytes = it.iconData)
+    }
 
   override suspend fun launchApp(bundleIdOrUrl: String) = inner.launchApp(bundleIdOrUrl)
 
@@ -158,6 +170,34 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
     .getOrNull()
 
   override suspend fun setCaptionsEnabled(enabled: Boolean) = inner.setCaptionsEnabled(enabled)
+
+  override suspend fun toggleReduceLoudSounds(enabled: Boolean) =
+    inner.toggleReduceLoudSounds(enabled)
+
+  override suspend fun toggleSystemAppearance(light: Boolean) = inner.toggleSystemAppearance(light)
+
+  override suspend fun fetchNowPlayingInfo(): CompanionNowPlayingInfo? =
+    inner.fetchNowPlayingInfo()?.toDomain()
+
+  override suspend fun fetchSupportedActions(): Boolean = inner.fetchSupportedActions()
+
+  override suspend fun fetchUpNext(paginationToken: String?): UpNextPageData =
+    inner.fetchUpNext(paginationToken).toDomain()
+
+  override suspend fun playMedia(identifier: String?, kind: Long?, url: String?) =
+    inner.playMedia(identifier, kind?.toULong(), url)
+
+  override suspend fun markAsWatched(mediaIdentifier: String) = inner.markAsWatched(mediaIdentifier)
+
+  override suspend fun addToUpNext(mediaIdentifier: String) = inner.addToUpNext(mediaIdentifier)
+
+  override suspend fun removeFromUpNext(mediaIdentifier: String) =
+    inner.removeFromUpNext(mediaIdentifier)
+
+  override suspend fun fetchSiriRemoteInfo(): SiriRemoteStatus? =
+    inner.fetchSiriRemoteInfo()?.toDomain()
+
+  override suspend fun toggleFindingMode(enabled: Boolean) = inner.toggleFindingMode(enabled)
 
   override suspend fun currentTextInput(): TextInputSession? = inner.currentTextInput()?.toDomain()
 
@@ -331,4 +371,68 @@ private fun FfiNowPlaying.toDomain(): NowPlayingState =
     artworkMimeType = artworkMimeType,
     supportsAbsoluteVolume = supportsAbsoluteVolume,
     volumeLevel = volumeLevel,
+  )
+
+private fun FfiCompanionNowPlaying.toDomain(): CompanionNowPlayingInfo =
+  CompanionNowPlayingInfo(
+    identifier = identifier,
+    playbackRate = playbackRate,
+    playbackState = playbackState,
+    playerIdentifier = playerIdentifier,
+    captionsEnabled = captionsEnabled,
+    hasValidCaptionOptions = hasValidCaptionOptions,
+    imageData = imageData,
+    imageDataIsPlaceholder = imageDataIsPlaceholder,
+    title = title,
+    episodeTitle = episodeTitle,
+    genre = genre,
+    duration = duration,
+    seasonNumber = seasonNumber?.toLong(),
+    episodeNumber = episodeNumber?.toLong(),
+    ratingDescription = ratingDescription,
+    extendedDescription = extendedDescription,
+    bundleId = bundleId,
+    canonicalId = canonicalId,
+    isAppleOriginal = isAppleOriginal,
+    imageUrlTemplate = imageUrlTemplate,
+  )
+
+private fun FfiUpNextItem.toDomain(): UpNextEntry =
+  UpNextEntry(
+    identifier = identifier,
+    title = title,
+    showTitle = showTitle,
+    kind = kind,
+    playKindCode = playKindCode.toLong(),
+    genre = genre,
+    seasonNumber = seasonNumber?.toLong(),
+    episodeNumber = episodeNumber?.toLong(),
+    duration = duration,
+    ratingDescription = ratingDescription,
+    description = description,
+    reason = reason,
+    service = service,
+    isAppleOriginal = isAppleOriginal,
+    imageUrlTemplate = imageUrlTemplate,
+    productUrl = productUrl,
+    showUrl = showUrl,
+    showIdentifier = showIdentifier,
+  )
+
+private fun FfiUpNextPage.toDomain(): UpNextPageData =
+  UpNextPageData(
+    items = items.map { it.toDomain() },
+    paginationToken = paginationToken,
+  )
+
+private fun FfiSiriRemoteInfo.toDomain(): SiriRemoteStatus =
+  SiriRemoteStatus(
+    name = name,
+    tvName = tvName,
+    tvModel = tvModel,
+    identifier = identifier,
+    serialNumber = serialNumber,
+    firmwareVersion = firmwareVersion,
+    supportsFindMy = supportsFindMy,
+    connected = connected,
   )

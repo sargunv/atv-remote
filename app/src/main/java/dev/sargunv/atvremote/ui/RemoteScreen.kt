@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,12 +41,16 @@ import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -58,6 +64,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,8 +93,10 @@ import dev.sargunv.atvremote.ui.components.NavigationPad
 import dev.sargunv.atvremote.ui.components.NowPlayingCompactCard
 import dev.sargunv.atvremote.ui.components.NowPlayingDetailContent
 import dev.sargunv.atvremote.ui.components.NowPlayingDetailSheet
+import dev.sargunv.atvremote.ui.components.TvControlsSheet
 import dev.sargunv.atvremote.ui.components.TvKeyboardBottomSheet
 import dev.sargunv.atvremote.ui.components.TvKeyboardContent
+import kotlinx.coroutines.delay
 
 @Composable
 fun RemoteScreen(viewModel: RemoteViewModel) {
@@ -107,6 +116,7 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
         hasActiveTextInput = session.textInput != null,
         onOpenDevices = viewModel::openDeviceSheet,
         onOpenApps = viewModel::openAppsSheet,
+        onOpenControls = viewModel::openControlsSheet,
         onOpenKeyboard = viewModel::openKeyboardSheet,
         onTogglePower = viewModel::togglePower,
       )
@@ -212,12 +222,40 @@ fun RemoteScreen(viewModel: RemoteViewModel) {
   if (ui.showAppsSheet) {
     AppsAndProfilesSheet(
       apps = session.apps,
+      appIcons = session.appIcons,
       accounts = session.accounts,
-      loading = session.appsLoading,
+      upNextItems = session.upNextItems,
+      upNextArtwork = session.upNextArtwork,
+      upNextPaginationToken = session.upNextPaginationToken,
+      loadingApps = session.appsLoading,
+      loadingUpNext = session.upNextLoading,
       onDismiss = viewModel::closeAppsSheet,
       onLaunchApp = viewModel::launchApp,
       onSwitchAccount = viewModel::switchAccount,
-      onRefresh = viewModel::refreshApps,
+      onPlayUpNext = viewModel::playUpNext,
+      onMarkWatched = viewModel::markUpNextAsWatched,
+      onRemoveFromUpNext = viewModel::removeFromUpNext,
+      onRefreshApps = viewModel::refreshApps,
+      onRefreshUpNext = viewModel::refreshUpNext,
+    )
+  }
+
+  if (ui.showControlsSheet) {
+    TvControlsSheet(
+      connected = connected,
+      captionsEnabled = session.captionsEnabled,
+      reduceLoudSoundsEnabled = session.reduceLoudSoundsEnabled,
+      lightAppearanceEnabled = session.lightAppearanceEnabled,
+      guideSupported = session.guideSupported,
+      siriRemoteInfo = session.siriRemoteInfo,
+      onDismiss = viewModel::closeControlsSheet,
+      onSetCaptions = viewModel::setCaptionsEnabled,
+      onSetReduceLoudSounds = viewModel::setReduceLoudSounds,
+      onSetLightAppearance = viewModel::setSystemAppearanceLight,
+      onOpenControlCenter = viewModel::openControlCenter,
+      onTriggerScreensaver = viewModel::triggerScreensaver,
+      onPressButton = { btn -> viewModel.pressButton(btn) },
+      onRefreshRemoteInfo = viewModel::refreshSiriRemoteInfo,
     )
   }
 
@@ -277,6 +315,14 @@ private fun RemotePrimaryPane(
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       hasMicPermission = granted
     }
+  var showSiriHoldHint by remember { mutableStateOf(false) }
+
+  LaunchedEffect(showSiriHoldHint) {
+    if (showSiriHoldHint) {
+      delay(2_600L)
+      showSiriHoldHint = false
+    }
+  }
 
   fun tapHaptic(long: Boolean = false) {
     if (haptics) {
@@ -337,15 +383,88 @@ private fun RemotePrimaryPane(
       )
     }
 
-    // Siri-Remote-style Clickpad (clickable directional ring + center OK + smooth `_hidT` glide)
-    NavigationPad(
-      enabled = connected,
-      hapticsEnabled = haptics,
-      onTouch = viewModel::touch,
-      onClick = viewModel::click,
-      onButton = viewModel::pressButton,
-      modifier = Modifier.fillMaxWidth().weight(1f),
-    )
+    // Full-surface eyes-free trackpad with floating Siri listening / hold-hint banner cleanly
+    // above the thumb area so it is never obscured while holding the Siri button.
+    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+      NavigationPad(
+        enabled = connected,
+        hapticsEnabled = haptics,
+        onTouch = viewModel::touch,
+        onClick = viewModel::click,
+        onButton = viewModel::pressButton,
+        modifier = Modifier.fillMaxSize(),
+      )
+
+      androidx.compose.animation.AnimatedVisibility(
+        visible = session.siriListening || showSiriHoldHint,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp),
+      ) {
+        if (session.siriListening) {
+          SiriListeningBanner(audioLevel = session.siriAudioLevel)
+        } else {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            tonalElevation = 6.dp,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+              Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+              Text(
+                text = "Hold Siri button to speak",
+                style = MaterialTheme.typography.labelLarge,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Live TV channel/guide bar (shown automatically only when the active Apple TV app reports
+    // `GuideSupportedKey = true`).
+    AnimatedVisibility(visible = connected && session.guideSupported) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        RemoteActionPill(
+          icon = Icons.Rounded.KeyboardArrowDown,
+          label = "Ch −",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            viewModel.pressButton(RemoteButton.ChannelDecrement)
+          },
+          modifier = Modifier.weight(1f),
+        )
+        RemoteActionPill(
+          icon = Icons.Rounded.LiveTv,
+          label = "Guide",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            viewModel.pressButton(RemoteButton.Guide)
+          },
+          modifier = Modifier.weight(1.2f),
+        )
+        RemoteActionPill(
+          icon = Icons.Rounded.KeyboardArrowUp,
+          label = "Ch +",
+          enabled = connected,
+          onClick = {
+            tapHaptic()
+            viewModel.pressButton(RemoteButton.ChannelIncrement)
+          },
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
 
     // Row 1: Back, TV / Home (hold for Control Center), Siri (hold to speak)
     Row(
@@ -387,12 +506,16 @@ private fun RemotePrimaryPane(
         hasMicPermission = hasMicPermission,
         onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
         onStartSiri = {
+          showSiriHoldHint = false
           tapHaptic(long = true)
           viewModel.startSiri()
         },
-        onStopSiri = {
+        onStopSiri = { heldMs ->
           tapHaptic()
           viewModel.stopSiri()
+          if (heldMs < 240L) {
+            showSiriHoldHint = true
+          }
         },
         modifier = Modifier.weight(1f),
       )
@@ -523,6 +646,7 @@ private fun RemoteTopBar(
   hasActiveTextInput: Boolean,
   onOpenDevices: () -> Unit,
   onOpenApps: () -> Unit,
+  onOpenControls: () -> Unit,
   onOpenKeyboard: () -> Unit,
   onTogglePower: () -> Unit,
 ) {
@@ -538,7 +662,8 @@ private fun RemoteTopBar(
     Surface(
       shape = CircleShape,
       color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenDevices),
+      modifier =
+        Modifier.weight(1f, fill = false).clip(CircleShape).clickable(onClick = onOpenDevices),
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -570,11 +695,14 @@ private fun RemoteTopBar(
     }
 
     Row(
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       FilledTonalIconButton(onClick = onOpenApps, enabled = deviceName != null) {
-        Icon(Icons.Rounded.Apps, contentDescription = "Apps and profiles")
+        Icon(Icons.Rounded.Apps, contentDescription = "Apps, Up Next, and profiles")
+      }
+      FilledTonalIconButton(onClick = onOpenControls, enabled = deviceName != null) {
+        Icon(Icons.Rounded.Tune, contentDescription = "TV controls")
       }
       BadgedBox(
         badge = {
@@ -654,6 +782,49 @@ private fun RemoteActionPill(
 }
 
 @Composable
+private fun SiriListeningBanner(audioLevel: Float) {
+  // Boost quiet RMS levels visually so normal speaking clearly animates the waveform bars.
+  val boosted = (audioLevel * 4.5f).coerceIn(0f, 1f)
+  val barWeights = listOf(0.55f, 0.85f, 1.0f, 0.85f, 0.55f)
+
+  Surface(
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.primary,
+    contentColor = MaterialTheme.colorScheme.onPrimary,
+    tonalElevation = 6.dp,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+      Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+      Text(
+        text = "Listening · release to send",
+        style = MaterialTheme.typography.labelLarge,
+      )
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(18.dp),
+      ) {
+        barWeights.forEachIndexed { idx, w ->
+          val targetHeight = (4f + boosted * w * 14f).dp
+          val barHeight by animateDpAsState(targetValue = targetHeight, label = "siri-bar-$idx")
+          Box(
+            modifier =
+              Modifier.width(3.dp)
+                .height(barHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onPrimary),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun SiriPushToTalkPill(
   enabled: Boolean,
   listening: Boolean,
@@ -661,7 +832,7 @@ private fun SiriPushToTalkPill(
   hasMicPermission: Boolean,
   onRequestMicPermission: () -> Unit,
   onStartSiri: () -> Unit,
-  onStopSiri: () -> Unit,
+  onStopSiri: (heldMs: Long) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val shape = RoundedCornerShape(28.dp)
@@ -694,17 +865,20 @@ private fun SiriPushToTalkPill(
         .pointerInput(enabled, hasMicPermission) {
           if (!enabled) return@pointerInput
           awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false)
             if (!hasMicPermission) {
               waitForUpOrCancellation()
               onRequestMicPermission()
               return@awaitEachGesture
             }
+            val startMs = down.uptimeMillis
             onStartSiri()
+            var endMs = startMs
             try {
-              waitForUpOrCancellation()
+              val up = waitForUpOrCancellation()
+              endMs = up?.uptimeMillis ?: android.os.SystemClock.uptimeMillis()
             } finally {
-              onStopSiri()
+              onStopSiri((endMs - startMs).coerceAtLeast(0L))
             }
           }
         },
@@ -720,7 +894,7 @@ private fun SiriPushToTalkPill(
         modifier = Modifier.size(22.dp),
       )
       Text(
-        text = if (listening) "Listening" else "Siri",
+        text = "Hold Siri",
         style = MaterialTheme.typography.labelLarge,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

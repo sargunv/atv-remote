@@ -1,6 +1,7 @@
 package dev.sargunv.atvremote
 
 import android.app.Application
+import dev.sargunv.atvremote.data.AppIconRepository
 import dev.sargunv.atvremote.data.AtvSessionManager
 import dev.sargunv.atvremote.data.DeviceStore
 import dev.sargunv.atvremote.data.NsdDiscovery
@@ -17,6 +18,7 @@ class AtvRemoteApplication : Application() {
         deviceStore = DeviceStore(this),
         discovery = NsdDiscovery(this),
         backend = UniFFiAtvProtocolBackend(),
+        appIconRepository = AppIconRepository(this),
       )
   }
 }

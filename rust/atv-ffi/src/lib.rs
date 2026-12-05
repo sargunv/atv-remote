@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use atv::opack::OpackValue;
 use tokio::sync::{Mutex, broadcast, watch};
 
 uniffi::setup_scaffolding!();
@@ -246,12 +245,145 @@ impl From<atv::TextInputSession> for FfiTextInputSession {
 pub struct FfiAppInfo {
     pub bundle_id: String,
     pub name: String,
+    pub icon_data: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiUserAccount {
     pub account_id: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCompanionNowPlaying {
+    pub identifier: Option<String>,
+    pub playback_rate: Option<f64>,
+    pub playback_state: Option<i64>,
+    pub player_identifier: Option<String>,
+    pub captions_enabled: Option<bool>,
+    pub has_valid_caption_options: Option<bool>,
+    pub image_data: Option<Vec<u8>>,
+    pub image_data_is_placeholder: bool,
+    pub title: Option<String>,
+    pub episode_title: Option<String>,
+    pub genre: Option<String>,
+    pub duration: Option<f64>,
+    pub season_number: Option<u64>,
+    pub episode_number: Option<u64>,
+    pub rating_description: Option<String>,
+    pub extended_description: Option<String>,
+    pub bundle_id: Option<String>,
+    pub canonical_id: Option<String>,
+    pub is_apple_original: bool,
+    pub image_url_template: Option<String>,
+}
+
+impl From<atv::CompanionNowPlaying> for FfiCompanionNowPlaying {
+    fn from(np: atv::CompanionNowPlaying) -> Self {
+        Self {
+            identifier: np.identifier,
+            playback_rate: np.playback_rate,
+            playback_state: np.playback_state,
+            player_identifier: np.player_identifier,
+            captions_enabled: np.captions_enabled,
+            has_valid_caption_options: np.has_valid_caption_options,
+            image_data: np.image_data,
+            image_data_is_placeholder: np.image_data_is_placeholder,
+            title: np.title,
+            episode_title: np.episode_title,
+            genre: np.genre,
+            duration: np.duration,
+            season_number: np.season_number,
+            episode_number: np.episode_number,
+            rating_description: np.rating_description,
+            extended_description: np.extended_description,
+            bundle_id: np.bundle_id,
+            canonical_id: np.canonical_id,
+            is_apple_original: np.is_apple_original,
+            image_url_template: np.image_url_template,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiUpNextItem {
+    pub identifier: String,
+    pub title: String,
+    pub show_title: Option<String>,
+    pub kind: String,
+    pub play_kind_code: u64,
+    pub genre: Option<String>,
+    pub season_number: Option<u64>,
+    pub episode_number: Option<u64>,
+    pub duration: Option<f64>,
+    pub rating_description: Option<String>,
+    pub description: Option<String>,
+    pub reason: Option<String>,
+    pub service: Option<String>,
+    pub is_apple_original: bool,
+    pub image_url_template: Option<String>,
+    pub product_url: Option<String>,
+    pub show_url: Option<String>,
+    pub show_identifier: Option<String>,
+}
+
+impl From<atv::UpNextItem> for FfiUpNextItem {
+    fn from(item: atv::UpNextItem) -> Self {
+        let play_kind_code = item.play_kind_code();
+        Self {
+            identifier: item.identifier,
+            title: item.title,
+            show_title: item.show_title,
+            kind: item.kind,
+            play_kind_code,
+            genre: item.genre,
+            season_number: item.season_number,
+            episode_number: item.episode_number,
+            duration: item.duration,
+            rating_description: item.rating_description,
+            description: item.description,
+            reason: item.reason,
+            service: item.service,
+            is_apple_original: item.is_apple_original,
+            image_url_template: item.image_url_template,
+            product_url: item.product_url,
+            show_url: item.show_url,
+            show_identifier: item.show_identifier,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiUpNextPage {
+    pub items: Vec<FfiUpNextItem>,
+    pub pagination_token: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSiriRemoteInfo {
+    pub name: Option<String>,
+    pub tv_name: Option<String>,
+    pub tv_model: Option<String>,
+    pub identifier: Option<String>,
+    pub serial_number: Option<String>,
+    pub firmware_version: Option<String>,
+    pub supports_find_my: bool,
+    pub connected: bool,
+}
+
+impl From<atv::SiriRemoteInfo> for FfiSiriRemoteInfo {
+    fn from(info: atv::SiriRemoteInfo) -> Self {
+        Self {
+            name: info.name,
+            tv_name: info.tv_name,
+            tv_model: info.tv_model,
+            identifier: info.identifier,
+            serial_number: info.serial_number,
+            firmware_version: info.firmware_version,
+            supports_find_my: info.supports_find_my,
+            connected: info.connected,
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -262,6 +394,9 @@ pub enum FfiCompanionEvent {
     TextInputUpdated { session: FfiTextInputSession },
     TextInputStopped,
     SiriEndpoint,
+    NowPlayingUpdated { info: FfiCompanionNowPlaying },
+    SupportedActions { guide_supported: bool },
+    SiriRemoteInfoUpdated { info: FfiSiriRemoteInfo },
     Disconnected { reason: String },
 }
 
@@ -442,6 +577,17 @@ impl FfiCompanionClient {
                 Ok(atv::CompanionEvent::SiriEndpoint) => {
                     return Some(FfiCompanionEvent::SiriEndpoint);
                 }
+                Ok(atv::CompanionEvent::NowPlayingUpdated(info)) => {
+                    return Some(FfiCompanionEvent::NowPlayingUpdated { info: info.into() });
+                }
+                Ok(atv::CompanionEvent::SupportedActions(actions)) => {
+                    return Some(FfiCompanionEvent::SupportedActions {
+                        guide_supported: actions.guide_supported,
+                    });
+                }
+                Ok(atv::CompanionEvent::SiriRemoteInfoUpdated(info)) => {
+                    return Some(FfiCompanionEvent::SiriRemoteInfoUpdated { info: info.into() });
+                }
                 Ok(atv::CompanionEvent::Disconnected(reason)) => {
                     return Some(FfiCompanionEvent::Disconnected { reason });
                 }
@@ -534,6 +680,7 @@ impl FfiCompanionClient {
             .map(|a| FfiAppInfo {
                 bundle_id: a.bundle_id,
                 name: a.name,
+                icon_data: a.icon_data,
             })
             .collect())
     }
@@ -574,25 +721,97 @@ impl FfiCompanionClient {
     }
 
     pub async fn get_captions_enabled(&self) -> Result<Option<bool>, AtvError> {
-        let resp = self.client.get_caption_settings().await?;
-        // tvOS Companion `_mcs`: 1 = off, 2 = auto/muted, 3 = on
-        let mode = resp.get("_mcs").and_then(OpackValue::as_u64);
-        Ok(mode.map(|m| m == 3))
+        if let Ok(setting) = self.client.get_caption_setting().await {
+            return Ok(Some(setting.is_enabled()));
+        }
+        if let Ok(Some(np)) = self.client.fetch_now_playing_info().await {
+            return Ok(np.captions_enabled);
+        }
+        Ok(None)
     }
 
     pub async fn set_captions_enabled(&self, enabled: bool) -> Result<(), AtvError> {
-        // Modern tvOS (17+) honors Companion `ToggleCaptions` (`CaptionsEnabled = "YES"/"NO"`);
-        // send both modern `ToggleCaptions` and legacy `_mcc = 13` (`_mcs = 3/1`), matching
-        // Apple's `TVRCRPCompanionLinkClientWrapper sendButtonEvent:`.
-        let modern = self.client.toggle_captions(enabled).await;
-        let mode: u64 = if enabled { 3 } else { 1 };
-        let legacy = self
-            .client
-            .set_caption_settings(OpackValue::dict([("_mcs", OpackValue::from(mode))]))
-            .await;
-        if modern.is_err() && legacy.is_err() {
-            modern?;
+        // Match Apple's `TVRCRPCompanionLinkClientWrapper sendButtonEvent:`:
+        // send BOTH modern `MediaControlCommand` (`MediaCaptionSetting = 2 (On) / 3 (Off)`,
+        // with legacy `_mcc` fallback) AND `ToggleCaptions` (`CaptionsEnabled = "YES"/"NO"`).
+        let setting = if enabled {
+            atv::CaptionSetting::On
+        } else {
+            atv::CaptionSetting::Off
+        };
+        let media_cmd = self.client.set_caption_setting(setting).await;
+        let toggle = self.client.toggle_captions(enabled).await;
+        if media_cmd.is_err() && toggle.is_err() {
+            media_cmd?;
         }
+        Ok(())
+    }
+
+    pub async fn toggle_reduce_loud_sounds(&self, enabled: bool) -> Result<(), AtvError> {
+        self.client.toggle_reduce_loud_sounds(enabled).await?;
+        Ok(())
+    }
+
+    pub async fn toggle_system_appearance(&self, light: bool) -> Result<(), AtvError> {
+        self.client.toggle_system_appearance(light).await?;
+        Ok(())
+    }
+
+    pub async fn fetch_now_playing_info(&self) -> Result<Option<FfiCompanionNowPlaying>, AtvError> {
+        Ok(self.client.fetch_now_playing_info().await?.map(Into::into))
+    }
+
+    pub async fn fetch_supported_actions(&self) -> Result<bool, AtvError> {
+        Ok(self.client.fetch_supported_actions().await?.guide_supported)
+    }
+
+    pub async fn fetch_up_next(
+        &self,
+        pagination_token: Option<String>,
+    ) -> Result<FfiUpNextPage, AtvError> {
+        let page = self
+            .client
+            .fetch_up_next(pagination_token.as_deref())
+            .await?;
+        Ok(FfiUpNextPage {
+            items: page.items.into_iter().map(Into::into).collect(),
+            pagination_token: page.pagination_token,
+        })
+    }
+
+    pub async fn play_media(
+        &self,
+        identifier: Option<String>,
+        kind: Option<u64>,
+        url: Option<String>,
+    ) -> Result<(), AtvError> {
+        self.client
+            .play_media(identifier.as_deref(), kind, url.as_deref())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn mark_as_watched(&self, media_identifier: String) -> Result<(), AtvError> {
+        self.client.mark_as_watched(&media_identifier).await?;
+        Ok(())
+    }
+
+    pub async fn add_to_up_next(&self, media_identifier: String) -> Result<(), AtvError> {
+        self.client.add_to_up_next(&media_identifier).await?;
+        Ok(())
+    }
+
+    pub async fn remove_from_up_next(&self, media_identifier: String) -> Result<(), AtvError> {
+        self.client.remove_from_up_next(&media_identifier).await?;
+        Ok(())
+    }
+
+    pub async fn fetch_siri_remote_info(&self) -> Result<Option<FfiSiriRemoteInfo>, AtvError> {
+        Ok(self.client.fetch_siri_remote_info().await?.map(Into::into))
+    }
+
+    pub async fn toggle_finding_mode(&self, enabled: bool) -> Result<(), AtvError> {
+        self.client.toggle_finding_mode(enabled).await?;
         Ok(())
     }
 

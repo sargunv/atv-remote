@@ -13,6 +13,12 @@ sealed interface CompanionSessionEvent {
 
   data object SiriEndpoint : CompanionSessionEvent
 
+  data class NowPlayingUpdated(val info: CompanionNowPlayingInfo) : CompanionSessionEvent
+
+  data class SupportedActionsChanged(val guideSupported: Boolean) : CompanionSessionEvent
+
+  data class SiriRemoteInfoUpdated(val info: SiriRemoteStatus) : CompanionSessionEvent
+
   data class MediaControlFlagsChanged(val flags: Long) : CompanionSessionEvent
 
   data class Disconnected(val reason: String) : CompanionSessionEvent
@@ -58,6 +64,28 @@ interface CompanionSession {
   suspend fun getCaptionsEnabled(): Boolean?
 
   suspend fun setCaptionsEnabled(enabled: Boolean)
+
+  suspend fun toggleReduceLoudSounds(enabled: Boolean)
+
+  suspend fun toggleSystemAppearance(light: Boolean)
+
+  suspend fun fetchNowPlayingInfo(): CompanionNowPlayingInfo?
+
+  suspend fun fetchSupportedActions(): Boolean
+
+  suspend fun fetchUpNext(paginationToken: String? = null): UpNextPageData
+
+  suspend fun playMedia(identifier: String? = null, kind: Long? = null, url: String? = null)
+
+  suspend fun markAsWatched(mediaIdentifier: String)
+
+  suspend fun addToUpNext(mediaIdentifier: String)
+
+  suspend fun removeFromUpNext(mediaIdentifier: String)
+
+  suspend fun fetchSiriRemoteInfo(): SiriRemoteStatus?
+
+  suspend fun toggleFindingMode(enabled: Boolean)
 
   suspend fun currentTextInput(): TextInputSession?
 

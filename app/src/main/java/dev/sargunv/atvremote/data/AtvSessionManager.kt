@@ -3,6 +3,7 @@ package dev.sargunv.atvremote.data
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ActiveSessionSnapshot(
   val activeDevice: SavedAppleTv? = null,
@@ -29,11 +31,21 @@ data class ActiveSessionSnapshot(
   val volumeLevel: Float? = null,
   val supportsAbsoluteVolume: Boolean = false,
   val captionsEnabled: Boolean? = null,
+  val hasValidCaptionOptions: Boolean? = null,
+  val reduceLoudSoundsEnabled: Boolean? = null,
+  val lightAppearanceEnabled: Boolean? = null,
+  val guideSupported: Boolean = false,
+  val siriRemoteInfo: SiriRemoteStatus? = null,
   val siriListening: Boolean = false,
   val siriAudioLevel: Float = 0f,
   val apps: List<AppEntry> = emptyList(),
+  val appIcons: Map<String, ByteArray> = emptyMap(),
   val appsLoading: Boolean = false,
   val accounts: List<UserAccountEntry> = emptyList(),
+  val upNextItems: List<UpNextEntry> = emptyList(),
+  val upNextPaginationToken: String? = null,
+  val upNextLoading: Boolean = false,
+  val upNextArtwork: Map<String, ByteArray> = emptyMap(),
   val isAppInForeground: Boolean = false,
 )
 
@@ -53,6 +65,7 @@ class AtvSessionManager(
   val deviceStore: DeviceStore,
   val discovery: NsdDiscovery,
   val backend: AtvProtocolBackend,
+  val appIconRepository: AppIconRepository? = null,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -65,6 +78,9 @@ class AtvSessionManager(
   private var companionEventsJob: Job? = null
   private var airplayEventsJob: Job? = null
   private var siriJob: Job? = null
+  private var siriReleaseSignal: CompletableDeferred<Unit>? = null
+  private var siriEndpointSignal: CompletableDeferred<Unit>? = null
+  private var hasAirPlayNowPlaying = false
   private var lastConnectedId: String? = null
   private val siriVoiceStreamer = SiriVoiceStreamer()
 
@@ -218,20 +234,35 @@ class AtvSessionManager(
 
         val initialPower = runCatching { comp.powerState() }.getOrDefault(PowerState.Unknown)
         val initialText = runCatching { comp.currentTextInput() }.getOrNull()
-        val initialCaptions = runCatching { comp.getCaptionsEnabled() }.getOrNull()
+        val initialCompanionNp = runCatching { comp.fetchNowPlayingInfo() }.getOrNull()
+        val initialCaptions =
+          initialCompanionNp?.captionsEnabled
+            ?: runCatching { comp.getCaptionsEnabled() }.getOrNull()
+        val initialGuideSupported = runCatching { comp.fetchSupportedActions() }.getOrDefault(false)
+        val initialRemoteInfo = runCatching { comp.fetchSiriRemoteInfo() }.getOrNull()
 
-        _state.update {
-          it.copy(
+        _state.update { current ->
+          val mergedNp =
+            if (!hasAirPlayNowPlaying && initialCompanionNp != null) {
+              initialCompanionNp.toFallbackNowPlayingState(current.nowPlaying)
+            } else {
+              current.nowPlaying
+            }
+          current.copy(
             connectionState = ConnectionState.Connected,
             connectionError = null,
             powerState = initialPower,
             textInput = initialText,
+            nowPlaying = mergedNp,
             // Absolute volume slider is gated strictly by MRP VolumeCapabilities (HomePod /
             // AirPlay speakers), never by Companion _iMC (which reports true for relative-only
             // HDMI-CEC TVs where SetVolume is a no-op).
             supportsAbsoluteVolume = false,
             volumeLevel = null,
             captionsEnabled = initialCaptions,
+            hasValidCaptionOptions = initialCompanionNp?.hasValidCaptionOptions,
+            guideSupported = initialGuideSupported,
+            siriRemoteInfo = initialRemoteInfo,
           )
         }
 
@@ -272,6 +303,7 @@ class AtvSessionManager(
             airplayEventsJob?.cancel()
             airplayEventsJob = scope.launch {
               ap.nowPlaying.collect { np ->
+                hasAirPlayNowPlaying = true
                 _state.update {
                   it.copy(
                     nowPlaying = np,
@@ -309,7 +341,30 @@ class AtvSessionManager(
             _state.update { it.copy(textInput = null) }
           }
           is CompanionSessionEvent.SiriEndpoint -> {
-            stopSiri()
+            siriEndpointSignal?.complete(Unit)
+          }
+          is CompanionSessionEvent.NowPlayingUpdated -> {
+            val info = event.info
+            _state.update { current ->
+              val updatedNp =
+                if (!hasAirPlayNowPlaying) {
+                  info.toFallbackNowPlayingState(current.nowPlaying)
+                } else {
+                  current.nowPlaying
+                }
+              current.copy(
+                nowPlaying = updatedNp,
+                captionsEnabled = info.captionsEnabled ?: current.captionsEnabled,
+                hasValidCaptionOptions =
+                  info.hasValidCaptionOptions ?: current.hasValidCaptionOptions,
+              )
+            }
+          }
+          is CompanionSessionEvent.SupportedActionsChanged -> {
+            _state.update { it.copy(guideSupported = event.guideSupported) }
+          }
+          is CompanionSessionEvent.SiriRemoteInfoUpdated -> {
+            _state.update { it.copy(siriRemoteInfo = event.info) }
           }
           is CompanionSessionEvent.MediaControlFlagsChanged -> Unit
           is CompanionSessionEvent.Disconnected -> {
@@ -332,8 +387,13 @@ class AtvSessionManager(
   }
 
   private suspend fun disconnectInternal() {
+    siriReleaseSignal?.complete(Unit)
+    siriEndpointSignal?.complete(Unit)
+    siriReleaseSignal = null
+    siriEndpointSignal = null
     siriJob?.cancel()
     siriJob = null
+    hasAirPlayNowPlaying = false
     companionEventsJob?.cancel()
     airplayEventsJob?.cancel()
     companionEventsJob = null
@@ -367,8 +427,102 @@ class AtvSessionManager(
       }
         .getOrDefault(emptyList())
       val accounts = runCatching { comp.accountList() }.getOrDefault(emptyList())
-      _state.update { it.copy(apps = apps, accounts = accounts, appsLoading = false) }
+      val immediateIcons =
+        apps
+          .mapNotNull { app ->
+            val bytes = appIconRepository?.peekAppIcon(app) ?: app.iconBytes
+            if (bytes != null && bytes.isNotEmpty()) app.bundleId to bytes else null
+          }
+          .toMap()
+      _state.update {
+        it.copy(
+          apps = apps,
+          appIcons = it.appIcons + immediateIcons,
+          accounts = accounts,
+          appsLoading = false,
+        )
+      }
+      if (apps.isNotEmpty() && appIconRepository != null) {
+        val fetched = runCatching {
+          appIconRepository.resolveAppIcons(apps)
+        }
+          .getOrDefault(emptyMap())
+        if (fetched.isNotEmpty()) {
+          _state.update { it.copy(appIcons = it.appIcons + fetched) }
+        }
+      }
     }
+  }
+
+  fun refreshUpNext(loadMore: Boolean = false) {
+    val comp = companion ?: return
+    val token = if (loadMore) _state.value.upNextPaginationToken else null
+    if (loadMore && token.isNullOrBlank()) return
+    scope.launch {
+      _state.update { it.copy(upNextLoading = true) }
+      val page = runCatching { comp.fetchUpNext(token) }.getOrNull()
+      if (page != null) {
+        val merged =
+          if (loadMore) {
+            (_state.value.upNextItems + page.items).distinctBy { it.identifier }
+          } else {
+            page.items
+          }
+        _state.update {
+          it.copy(
+            upNextItems = merged,
+            upNextPaginationToken = page.paginationToken,
+            upNextLoading = false,
+          )
+        }
+        val repo = appIconRepository
+        if (repo != null) {
+          for (item in page.items) {
+            val tmpl = item.imageUrlTemplate ?: continue
+            if (_state.value.upNextArtwork.containsKey(item.identifier)) continue
+            launch {
+              val bytes = repo.resolveArtworkTemplate(tmpl, width = 480, height = 270)
+              if (bytes != null) {
+                _state.update { st ->
+                  st.copy(upNextArtwork = st.upNextArtwork + (item.identifier to bytes))
+                }
+              }
+            }
+          }
+        }
+      } else {
+        _state.update { it.copy(upNextLoading = false) }
+      }
+    }
+  }
+
+  fun playUpNext(item: UpNextEntry) {
+    val comp = companion ?: return
+    fireAndForget {
+      if (item.identifier.isNotBlank() && item.playKindCode > 0L) {
+        comp.playMedia(identifier = item.identifier, kind = item.playKindCode, url = null)
+      } else if (!item.productUrl.isNullOrBlank()) {
+        comp.playMedia(identifier = null, kind = null, url = item.productUrl)
+      } else {
+        comp.playMedia(identifier = item.identifier, kind = 1L, url = null)
+      }
+    }
+  }
+
+  fun markUpNextAsWatched(mediaIdentifier: String) {
+    val comp = companion ?: return
+    _state.update { st ->
+      st.copy(upNextItems = st.upNextItems.filterNot { it.identifier == mediaIdentifier })
+    }
+    fireAndForget { comp.markAsWatched(mediaIdentifier) }
+  }
+
+  fun removeFromUpNext(mediaIdentifier: String) {
+    val comp = companion ?: return
+    _state.update { st ->
+      st.copy(upNextItems = st.upNextItems.filterNot { it.identifier == mediaIdentifier })
+    }
+    fireAndForget { comp.removeFromUpNext(mediaIdentifier) }
   }
 
   fun pressButton(button: RemoteButton, holdMs: Long = 30L) {
@@ -391,13 +545,36 @@ class AtvSessionManager(
     fireAndForget { comp.click() }
   }
 
+  /**
+   * Push-to-talk Siri voice session following Apple's exact `TVRemoteCore` + `RPSiriSession`
+   * sequence:
+   * - Press down: `_hidC(Siri, Down)` -> `_siriStart` -> stream `_siA` 16 kHz Opus packets.
+   * - Release up: `_hidC(Siri, Up)` FIRST -> `_siriStop` SECOND -> brief trailing audio tail until
+   *   `_siriEndpoint` arrives (or 350 ms), then cleanly stop capture & drain queue.
+   */
   fun startSiri() {
     val comp = companion ?: return
     if (siriJob?.isActive == true) return
+    val releaseDeferred = CompletableDeferred<Unit>()
+    val endpointDeferred = CompletableDeferred<Unit>()
+    siriReleaseSignal = releaseDeferred
+    siriEndpointSignal = endpointDeferred
     _state.update { it.copy(siriListening = true, siriAudioLevel = 0f) }
+
     siriJob = scope.launch {
       val audioQueue = Channel<Pair<ByteArray, Float>>(capacity = 64)
       var senderJob: Job? = null
+      var captureJob: Job? = null
+      var sentUpAndStop = false
+
+      suspend fun sendButtonUpAndStop() {
+        if (sentUpAndStop) return
+        sentUpAndStop = true
+        // Apple TV expects HID Siri button release BEFORE `_siriStop` to commit the utterance.
+        runCatching { comp.hidCommand(down = false, button = RemoteButton.Siri) }
+        runCatching { comp.siriStop() }
+      }
+
       try {
         comp.hidCommand(down = true, button = RemoteButton.Siri)
         comp.siriStart()
@@ -406,32 +583,61 @@ class AtvSessionManager(
             runCatching { comp.siriAudio(packet, gain, listOf(packet.size)) }
           }
         }
-        siriVoiceStreamer.stream(
-          onPacket = { packet, gain ->
-            audioQueue.trySend(packet to gain)
-            _state.update { it.copy(siriAudioLevel = gain) }
-          },
-          onMaxDurationReached = { stopSiri() },
-        )
+        captureJob = launch {
+          siriVoiceStreamer.stream(
+            onPacket = { packet, gain ->
+              audioQueue.trySend(packet to gain)
+              if (!releaseDeferred.isCompleted) {
+                _state.update { it.copy(siriAudioLevel = gain) }
+              }
+            },
+            onMaxDurationReached = { releaseDeferred.complete(Unit) },
+          )
+        }
+
+        // Wait until either the user releases the Siri button or tvOS sends `_siriEndpoint`.
+        kotlinx.coroutines.selects.select<Unit> {
+          releaseDeferred.onAwait {}
+          endpointDeferred.onAwait {}
+        }
+
+        _state.update { it.copy(siriListening = false, siriAudioLevel = 0f) }
+
+        if (!endpointDeferred.isCompleted) {
+          // User released button: immediately send `_hidC(Siri, Up)` then `_siriStop`, and allow
+          // a short trailing audio window (up to 350 ms or `_siriEndpoint`) so the final word is
+          // never clipped.
+          withContext(NonCancellable) {
+            sendButtonUpAndStop()
+            withTimeoutOrNull(SIRI_RELEASE_TAIL_MS) { endpointDeferred.await() }
+          }
+        } else {
+          // tvOS detected end-of-speech on its own: release HID button and stop cleanly.
+          withContext(NonCancellable) { sendButtonUpAndStop() }
+        }
       } catch (ex: CancellationException) {
         throw ex
       } catch (ex: Exception) {
         Log.w(TAG, "Siri session failed", ex)
       } finally {
+        captureJob?.cancel()
         audioQueue.close()
-        senderJob?.cancel()
         withContext(NonCancellable) {
-          runCatching { comp.siriStop() }
-          runCatching { comp.hidCommand(down = false, button = RemoteButton.Siri) }
+          // Allow already-queued packets to finish flushing briefly before closing sender.
+          withTimeoutOrNull(120L) { senderJob?.join() }
+          senderJob?.cancel()
+          sendButtonUpAndStop()
           _state.update { it.copy(siriListening = false, siriAudioLevel = 0f) }
         }
+        if (siriReleaseSignal === releaseDeferred) siriReleaseSignal = null
+        if (siriEndpointSignal === endpointDeferred) siriEndpointSignal = null
       }
     }
   }
 
   fun stopSiri() {
-    siriJob?.cancel()
-    siriJob = null
+    _state.update { it.copy(siriListening = false, siriAudioLevel = 0f) }
+    siriReleaseSignal?.complete(Unit)
   }
 
   fun togglePower() {
@@ -549,10 +755,40 @@ class AtvSessionManager(
   }
 
   fun toggleCaptions() {
-    val comp = companion ?: return
     val next = !(_state.value.captionsEnabled ?: false)
-    _state.update { it.copy(captionsEnabled = next) }
-    fireAndForget { comp.setCaptionsEnabled(next) }
+    setCaptionsEnabled(next)
+  }
+
+  fun setCaptionsEnabled(enabled: Boolean) {
+    val comp = companion ?: return
+    _state.update { it.copy(captionsEnabled = enabled) }
+    fireAndForget { comp.setCaptionsEnabled(enabled) }
+  }
+
+  fun setReduceLoudSounds(enabled: Boolean) {
+    val comp = companion ?: return
+    _state.update { it.copy(reduceLoudSoundsEnabled = enabled) }
+    fireAndForget { comp.toggleReduceLoudSounds(enabled) }
+  }
+
+  fun setSystemAppearanceLight(light: Boolean) {
+    val comp = companion ?: return
+    _state.update { it.copy(lightAppearanceEnabled = light) }
+    fireAndForget { comp.toggleSystemAppearance(light) }
+  }
+
+  fun triggerScreensaver() {
+    pressButton(RemoteButton.Screensaver)
+  }
+
+  fun refreshSiriRemoteInfo() {
+    val comp = companion ?: return
+    scope.launch {
+      val info = runCatching { comp.fetchSiriRemoteInfo() }.getOrNull()
+      if (info != null) {
+        _state.update { it.copy(siriRemoteInfo = info) }
+      }
+    }
   }
 
   fun launchApp(bundleIdOrUrl: String) {
@@ -623,5 +859,49 @@ class AtvSessionManager(
 
   companion object {
     private const val TAG = "AtvSessionManager"
+    private const val SIRI_RELEASE_TAIL_MS = 350L
   }
+}
+
+private fun CompanionNowPlayingInfo.toFallbackNowPlayingState(
+  previous: NowPlayingState,
+): NowPlayingState {
+  val mappedState =
+    when {
+      playbackState == 1L || (playbackRate != null && playbackRate > 0.0) -> PlaybackState.Playing
+      playbackState == 2L || (playbackRate != null && playbackRate == 0.0 && title != null) ->
+        PlaybackState.Paused
+      playbackState == 3L -> PlaybackState.Stopped
+      title != null -> PlaybackState.Paused
+      else -> PlaybackState.Idle
+    }
+  val subtitle = buildList {
+    if (seasonNumber != null && episodeNumber != null) {
+      add("S${seasonNumber} E${episodeNumber}")
+    }
+    episodeTitle?.takeIf { it.isNotBlank() }?.let(::add)
+    if (isEmpty()) {
+      genre?.takeIf { it.isNotBlank() }?.let(::add)
+    }
+  }
+    .joinToString(" · ")
+    .takeIf { it.isNotBlank() }
+  val artwork =
+    if (!imageDataIsPlaceholder && imageData != null) imageData else previous.artworkBytes
+  return NowPlayingState(
+    state = mappedState,
+    title = title ?: previous.title,
+    artist = subtitle ?: previous.artist,
+    album = ratingDescription,
+    appId = bundleId ?: playerIdentifier ?: previous.appId,
+    appName = previous.appName,
+    durationSecs = duration ?: previous.durationSecs,
+    elapsedSecs = previous.elapsedSecs,
+    elapsedTimestampMs = previous.elapsedTimestampMs,
+    playbackRate = playbackRate?.toFloat(),
+    artworkBytes = artwork,
+    artworkMimeType = previous.artworkMimeType,
+    supportsAbsoluteVolume = false,
+    volumeLevel = null,
+  )
 }

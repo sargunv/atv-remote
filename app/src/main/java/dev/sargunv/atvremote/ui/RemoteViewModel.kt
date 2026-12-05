@@ -10,6 +10,7 @@ import dev.sargunv.atvremote.data.PairingHandle
 import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.SavedAppleTv
 import dev.sargunv.atvremote.data.TouchPhase
+import dev.sargunv.atvremote.data.UpNextEntry
 import dev.sargunv.atvremote.data.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +54,7 @@ data class RemoteUiState(
   val settings: UserSettings = UserSettings(),
   val showDeviceSheet: Boolean = false,
   val showAppsSheet: Boolean = false,
+  val showControlsSheet: Boolean = false,
   val showKeyboardSheet: Boolean = false,
   val showNowPlayingSheet: Boolean = false,
   val pairingStep: PairingStep = PairingStep.Idle,
@@ -79,6 +81,7 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
           settings = settings,
           showDeviceSheet = sheets.devices,
           showAppsSheet = sheets.apps,
+          showControlsSheet = sheets.controls,
           showKeyboardSheet = sheets.keyboard,
           showNowPlayingSheet = sheets.nowPlaying,
           pairingStep = pairing,
@@ -116,9 +119,19 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
     if (sessionManager.state.value.apps.isEmpty()) {
       sessionManager.refreshAppsAndAccounts()
     }
+    if (sessionManager.state.value.upNextItems.isEmpty()) {
+      sessionManager.refreshUpNext(loadMore = false)
+    }
   }
 
   fun closeAppsSheet() = sheetState.update { it.copy(apps = false) }
+
+  fun openControlsSheet() {
+    sheetState.update { it.copy(controls = true) }
+    sessionManager.refreshSiriRemoteInfo()
+  }
+
+  fun closeControlsSheet() = sheetState.update { it.copy(controls = false) }
 
   fun openKeyboardSheet() {
     sheetState.update { it.copy(keyboard = true) }
@@ -189,6 +202,28 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun setVolume(level: Float) = sessionManager.setVolume(level)
 
   fun toggleCaptions() = sessionManager.toggleCaptions()
+
+  fun setCaptionsEnabled(enabled: Boolean) = sessionManager.setCaptionsEnabled(enabled)
+
+  fun setReduceLoudSounds(enabled: Boolean) = sessionManager.setReduceLoudSounds(enabled)
+
+  fun setSystemAppearanceLight(light: Boolean) = sessionManager.setSystemAppearanceLight(light)
+
+  fun triggerScreensaver() = sessionManager.triggerScreensaver()
+
+  fun refreshSiriRemoteInfo() = sessionManager.refreshSiriRemoteInfo()
+
+  fun refreshUpNext(loadMore: Boolean = false) = sessionManager.refreshUpNext(loadMore)
+
+  fun playUpNext(item: UpNextEntry) {
+    sessionManager.playUpNext(item)
+    sheetState.update { it.copy(apps = false) }
+  }
+
+  fun markUpNextAsWatched(mediaIdentifier: String) =
+    sessionManager.markUpNextAsWatched(mediaIdentifier)
+
+  fun removeFromUpNext(mediaIdentifier: String) = sessionManager.removeFromUpNext(mediaIdentifier)
 
   fun launchApp(bundleId: String) {
     sessionManager.launchApp(bundleId)
@@ -377,6 +412,7 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   private data class SheetFlags(
     val devices: Boolean = false,
     val apps: Boolean = false,
+    val controls: Boolean = false,
     val keyboard: Boolean = false,
     val nowPlaying: Boolean = false,
   )

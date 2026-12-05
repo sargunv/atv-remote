@@ -2,75 +2,53 @@ package dev.sargunv.atvremote.ui.components
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.TouchPhase
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private enum class RingDirection(val button: RemoteButton, val startAngleDeg: Float) {
-  Up(RemoteButton.Up, -135f),
-  Right(RemoteButton.Right, -45f),
-  Down(RemoteButton.Down, 45f),
-  Left(RemoteButton.Left, 135f),
-}
-
 /**
- * Siri-Remote-style Clickpad: the outer directional ring and center OK disc are click-sensitive for
- * discrete navigation while the entire surface acts as a continuous tvOS `_hidT` trackpad backed by
- * [AppleVirtualTouchpad].
- *
- * - Tap center OK -> Select; hold center OK -> long-press Select.
- * - Tap outer ring N/S/E/W -> discrete Up/Down/Left/Right; hold -> auto-repeat.
- * - Drag anywhere past 10 dp -> smooth tvOS `_hidT` gliding with hardware timestamps.
+ * Full-surface, eyes-free Apple TV trackpad modeled on iOS `TVRemoteUI` and backed by
+ * [AppleVirtualTouchpad]:
+ * - Glide anywhere past 10 dp -> continuous tvOS `_hidT` navigation with hardware timestamps.
+ * - Tap anywhere -> Select / OK (with ripple + confirm haptic).
+ * - Long-press anywhere -> long-press Select (tvOS context menu / edit mode).
  */
 @Composable
 fun NavigationPad(
@@ -86,27 +64,22 @@ fun NavigationPad(
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
 
-  val ringSurface = MaterialTheme.colorScheme.surfaceContainerHigh
+  val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
   val outlineColor = MaterialTheme.colorScheme.outlineVariant
   val primaryColor = MaterialTheme.colorScheme.primary
-  val centerColor = MaterialTheme.colorScheme.primaryContainer
-  val centerPressedColor = MaterialTheme.colorScheme.primary
-  val onCenterColor = MaterialTheme.colorScheme.onPrimaryContainer
-  val onCenterPressedColor = MaterialTheme.colorScheme.onPrimary
-  val arrowIdleColor =
-    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.78f else 0.3f)
+  val dotColor =
+    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 0.34f else 0.14f)
 
-  var padSize by remember { mutableStateOf(IntSize.Zero) }
   var touchPos by remember { mutableStateOf<Offset?>(null) }
   var isPressed by remember { mutableStateOf(false) }
-  var centerPressed by remember { mutableStateOf(false) }
-  var pressedRingDirection by remember { mutableStateOf<RingDirection?>(null) }
+  var tapRipplePos by remember { mutableStateOf<Offset?>(null) }
+  val tapRippleProgress = remember { Animatable(1f) }
 
   val glowAlpha by
     animateFloatAsState(
       targetValue = if (isPressed) 0.24f else 0f,
       animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-      label = "clickpad-glow",
+      label = "trackpad-glow",
     )
 
   fun hapticTick() {
@@ -130,232 +103,157 @@ fun NavigationPad(
     }
   }
 
-  fun directionFromOffset(dx: Float, dy: Float): RingDirection =
-    if (abs(dx) >= abs(dy)) {
-      if (dx >= 0f) RingDirection.Right else RingDirection.Left
-    } else {
-      if (dy >= 0f) RingDirection.Down else RingDirection.Up
+  fun triggerTapRipple(at: Offset) {
+    tapRipplePos = at
+    scope.launch {
+      tapRippleProgress.snapTo(0f)
+      tapRippleProgress.animateTo(1f, animationSpec = tween(durationMillis = 280))
     }
+  }
 
-  Box(modifier = modifier, contentAlignment = Alignment.Center) {
-    Surface(
-      shape = CircleShape,
-      color = ringSurface,
-      tonalElevation = 2.dp,
-      modifier =
-        Modifier.aspectRatio(1f)
-          .padding(6.dp)
-          .clip(CircleShape)
-          .border(1.dp, outlineColor.copy(alpha = 0.75f), CircleShape)
-          .semantics { contentDescription = "Apple TV Clickpad" }
-          .onSizeChanged { padSize = it }
-          .pointerInput(enabled, hapticsEnabled) {
-            if (!enabled) return@pointerInput
+  val shape = RoundedCornerShape(36.dp)
+  Surface(
+    shape = shape,
+    color = surfaceColor,
+    tonalElevation = 2.dp,
+    modifier =
+      modifier
+        .clip(shape)
+        .border(1.dp, outlineColor.copy(alpha = 0.72f), shape)
+        .semantics { contentDescription = "Apple TV Trackpad. Glide to navigate, tap to select." }
+        .pointerInput(enabled, hapticsEnabled) {
+          if (!enabled) return@pointerInput
 
-            // Matches Apple's `TouchToSelectTravelDistance = 10 pt` and visual 96.dp OK disc.
-            val dragSlopPx = with(density) { 10.dp.toPx() }
-            val okRadiusPx = with(density) { 48.dp.toPx() }
-            val glideHapticStepPx = with(density) { 42.dp.toPx() }
-            val metrics = context.resources.displayMetrics
-            val virtualPad =
-              AppleVirtualTouchpad(
-                xdpi = metrics.xdpi,
-                ydpi = metrics.ydpi,
-                fallbackDensityDpi = metrics.densityDpi.toFloat(),
-              )
+          // Matches Apple's `TouchToSelectTravelDistance = 10 pt`.
+          val dragSlopPx = with(density) { 10.dp.toPx() }
+          val glideHapticStepPx = with(density) { 42.dp.toPx() }
+          val metrics = context.resources.displayMetrics
+          val virtualPad =
+            AppleVirtualTouchpad(
+              xdpi = metrics.xdpi,
+              ydpi = metrics.ydpi,
+              fallbackDensityDpi = metrics.densityDpi.toFloat(),
+            )
 
-            awaitEachGesture {
-              val down = awaitFirstDown(requireUnconsumed = false)
-              val startPos = down.position
-              val center = Offset(padSize.width / 2f, padSize.height / 2f)
-              val startedInCenter =
-                hypot(startPos.x - center.x, startPos.y - center.y) <= okRadiusPx
-              val initialRingDir =
-                if (startedInCenter) null
-                else directionFromOffset(startPos.x - center.x, startPos.y - center.y)
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val startPos = down.position
 
-              isPressed = true
-              touchPos = startPos
-              centerPressed = startedInCenter
-              pressedRingDirection = initialRingDir
+            isPressed = true
+            touchPos = startPos
 
-              var isGliding = false
-              var didLongPress = false
-              var lastPos = startPos
-              var lastTimeMs = down.uptimeMillis
-              var lastGlideHapticPos = startPos
+            var isGliding = false
+            var didLongPress = false
+            var lastPos = startPos
+            var lastTimeMs = down.uptimeMillis
+            var lastGlideHapticPos = startPos
 
-              virtualPad.begin(startPos.x, startPos.y, down.uptimeMillis)
+            virtualPad.begin(startPos.x, startPos.y, down.uptimeMillis)
 
-              var holdJob: Job? = scope.launch {
-                if (startedInCenter) {
-                  delay(550L)
-                  if (!isGliding && isActive) {
-                    didLongPress = true
-                    hapticLongPress()
-                    onButton(RemoteButton.Select, 800L)
-                  }
-                } else if (initialRingDir != null) {
-                  delay(340L)
-                  if (!isGliding && isActive) {
-                    didLongPress = true
-                    hapticTick()
-                    onButton(initialRingDir.button, 30L)
-                    while (isActive && !isGliding) {
-                      delay(150L)
-                      hapticTick()
-                      onButton(initialRingDir.button, 30L)
-                    }
-                  }
-                }
-              }
-
-              try {
-                while (true) {
-                  val event = awaitPointerEvent(PointerEventPass.Main)
-                  val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                  val pos = change.position
-                  val timeMs = change.uptimeMillis
-                  touchPos = pos
-                  lastPos = pos
-                  lastTimeMs = timeMs
-
-                  if (!isGliding && hypot(pos.x - startPos.x, pos.y - startPos.y) >= dragSlopPx) {
-                    isGliding = true
-                    centerPressed = false
-                    pressedRingDirection = null
-                    holdJob?.cancel()
-                    holdJob = null
-                  }
-
-                  if (!change.pressed) {
-                    if (isGliding) {
-                      if (!virtualPad.isActive) {
-                        virtualPad.move(pos.x, pos.y, timeMs) { ev ->
-                          onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
-                        }
-                      }
-                      virtualPad.end(pos.x, pos.y, timeMs) { ev ->
-                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
-                      }
-                    } else if (!didLongPress) {
-                      if (startedInCenter) {
-                        hapticConfirm()
-                        onClick()
-                      } else if (initialRingDir != null) {
-                        hapticTick()
-                        onButton(initialRingDir.button, 30L)
-                      }
-                    }
-                    break
-                  }
-
-                  if (isGliding) {
-                    virtualPad.move(pos.x, pos.y, timeMs) { ev ->
-                      onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
-                    }
-                    if (
-                      hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
-                        glideHapticStepPx
-                    ) {
-                      lastGlideHapticPos = pos
-                      hapticTick()
-                    }
-                  }
-                }
-              } finally {
-                holdJob?.cancel()
-                if (virtualPad.isActive) {
-                  virtualPad.end(lastPos.x, lastPos.y, lastTimeMs) { ev ->
-                    onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
-                  }
-                }
-                isPressed = false
-                centerPressed = false
-                pressedRingDirection = null
+            var holdJob: Job? = scope.launch {
+              delay(550L)
+              if (!isGliding && isActive) {
+                didLongPress = true
+                hapticLongPress()
+                triggerTapRipple(startPos)
+                onButton(RemoteButton.Select, 800L)
               }
             }
-          },
-    ) {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-          val radius = minOf(size.width, size.height) / 2f
-          val center = Offset(size.width / 2f, size.height / 2f)
 
-          // Directional wedge highlights only during discrete outer-ring press/hold.
-          val dir = pressedRingDirection
-          if (dir != null && isPressed && !centerPressed) {
-            drawArc(
-              color = primaryColor.copy(alpha = 0.22f),
-              startAngle = dir.startAngleDeg,
-              sweepAngle = 90f,
-              useCenter = true,
-              topLeft = Offset(center.x - radius, center.y - radius),
-              size = Size(radius * 2f, radius * 2f),
-            )
-          }
+            try {
+              while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val pos = change.position
+                val timeMs = change.uptimeMillis
+                touchPos = pos
+                lastPos = pos
+                lastTimeMs = timeMs
 
-          val p = touchPos
-          if (p != null && glowAlpha > 0.005f) {
-            drawCircle(
-              brush =
-                Brush.radialGradient(
-                  colors = listOf(primaryColor.copy(alpha = glowAlpha), Color.Transparent),
-                  center = p,
-                  radius = 96.dp.toPx(),
-                ),
-              radius = 96.dp.toPx(),
-              center = p,
-            )
+                if (!isGliding && hypot(pos.x - startPos.x, pos.y - startPos.y) >= dragSlopPx) {
+                  isGliding = true
+                  holdJob?.cancel()
+                  holdJob = null
+                }
+
+                if (!change.pressed) {
+                  if (isGliding) {
+                    if (!virtualPad.isActive) {
+                      virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                      }
+                    }
+                    virtualPad.end(pos.x, pos.y, timeMs) { ev ->
+                      onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                    }
+                  } else if (!didLongPress) {
+                    hapticConfirm()
+                    triggerTapRipple(pos)
+                    onClick()
+                  }
+                  break
+                }
+
+                if (isGliding) {
+                  virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                    onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                  }
+                  if (
+                    hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
+                      glideHapticStepPx
+                  ) {
+                    lastGlideHapticPos = pos
+                    hapticTick()
+                  }
+                }
+              }
+            } finally {
+              holdJob?.cancel()
+              if (virtualPad.isActive) {
+                virtualPad.end(lastPos.x, lastPos.y, lastTimeMs) { ev ->
+                  onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                }
+              }
+              isPressed = false
+            }
           }
+        },
+  ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val edgeInset = 22.dp.toPx()
+        val dotRadius = 2.5.dp.toPx()
+
+        // Subtle cardinal orientation dots matching Apple TV Remote's eyes-free trackpad.
+        drawCircle(dotColor, dotRadius, Offset(size.width / 2f, edgeInset))
+        drawCircle(dotColor, dotRadius, Offset(size.width / 2f, size.height - edgeInset))
+        drawCircle(dotColor, dotRadius, Offset(edgeInset, size.height / 2f))
+        drawCircle(dotColor, dotRadius, Offset(size.width - edgeInset, size.height / 2f))
+
+        val p = touchPos
+        if (p != null && glowAlpha > 0.005f) {
+          drawCircle(
+            brush =
+              Brush.radialGradient(
+                colors = listOf(primaryColor.copy(alpha = glowAlpha), Color.Transparent),
+                center = p,
+                radius = 108.dp.toPx(),
+              ),
+            radius = 108.dp.toPx(),
+            center = p,
+          )
         }
 
-        Icon(
-          imageVector = Icons.Rounded.KeyboardArrowUp,
-          contentDescription = "Up",
-          tint =
-            if (pressedRingDirection == RingDirection.Up && isPressed) primaryColor
-            else arrowIdleColor,
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = 20.dp).size(32.dp),
-        )
-        Icon(
-          imageVector = Icons.Rounded.KeyboardArrowDown,
-          contentDescription = "Down",
-          tint =
-            if (pressedRingDirection == RingDirection.Down && isPressed) primaryColor
-            else arrowIdleColor,
-          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp).size(32.dp),
-        )
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-          contentDescription = "Left",
-          tint =
-            if (pressedRingDirection == RingDirection.Left && isPressed) primaryColor
-            else arrowIdleColor,
-          modifier = Modifier.align(Alignment.CenterStart).padding(start = 20.dp).size(32.dp),
-        )
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-          contentDescription = "Right",
-          tint =
-            if (pressedRingDirection == RingDirection.Right && isPressed) primaryColor
-            else arrowIdleColor,
-          modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).size(32.dp),
-        )
-
-        Surface(
-          shape = CircleShape,
-          color = if (centerPressed) centerPressedColor else centerColor,
-          contentColor = if (centerPressed) onCenterPressedColor else onCenterColor,
-          tonalElevation = 4.dp,
-          modifier = Modifier.size(96.dp),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Text(
-              text = if (enabled) "OK" else "—",
-              style = MaterialTheme.typography.titleMedium,
-            )
-          }
+        val rippleOrigin = tapRipplePos
+        val progress = tapRippleProgress.value
+        if (rippleOrigin != null && progress < 1f) {
+          val radius = (18.dp + 76.dp * progress).toPx()
+          val alpha = (1f - progress) * 0.28f
+          drawCircle(
+            color = primaryColor.copy(alpha = alpha),
+            radius = radius,
+            center = rippleOrigin,
+          )
         }
       }
     }
