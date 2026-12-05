@@ -33,7 +33,12 @@ data class ActiveSessionSnapshot(
   val isAppInForeground: Boolean = false,
 )
 
-private data class TouchPacket(val x: Int, val y: Int, val phase: TouchPhase)
+private data class TouchPacket(
+  val x: Int,
+  val y: Int,
+  val phase: TouchPhase,
+  val timestampNs: Long?,
+)
 
 /**
  * App-scoped orchestrator that owns the live Companion Link + AirPlay 2 / MRP sessions, merges
@@ -76,7 +81,7 @@ class AtvSessionManager(
       for (pkt in touchChannel) {
         val comp = companion ?: continue
         try {
-          comp.touch(pkt.x, pkt.y, pkt.phase)
+          comp.touch(pkt.x, pkt.y, pkt.phase, pkt.timestampNs)
         } catch (ex: CancellationException) {
           throw ex
         } catch (_: Exception) {}
@@ -365,9 +370,9 @@ class AtvSessionManager(
     fireAndForget { comp.hidCommand(down, button) }
   }
 
-  fun touch(x: Int, y: Int, phase: TouchPhase) {
+  fun touch(x: Int, y: Int, phase: TouchPhase, timestampNs: Long? = null) {
     if (companion == null) return
-    touchChannel.trySend(TouchPacket(x, y, phase))
+    touchChannel.trySend(TouchPacket(x, y, phase, timestampNs))
   }
 
   fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long = 160L) {

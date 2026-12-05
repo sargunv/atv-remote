@@ -19,7 +19,7 @@ bindgen-cli = ["uniffi/cli"]
 
 [dependencies]
 anyhow = "1"
-atv = { git = "https://github.com/sargunv/domusd.git", rev = "238eaf935822a696b2964a0bc8b8d1229b2de047" }
+atv = { git = "https://github.com/sargunv/domusd.git", rev = "bc92fd581736dfd6e7eb0be3b3f411fe936fb16e" }
 hex = "0.4"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

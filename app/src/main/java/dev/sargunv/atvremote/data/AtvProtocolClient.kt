@@ -23,7 +23,7 @@ interface CompanionSession {
 
   suspend fun hidCommand(down: Boolean, button: RemoteButton)
 
-  suspend fun touch(x: Int, y: Int, phase: TouchPhase)
+  suspend fun touch(x: Int, y: Int, phase: TouchPhase, timestampNs: Long? = null)
 
   suspend fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long)
 

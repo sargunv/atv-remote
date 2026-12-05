@@ -103,8 +103,14 @@ private class UniFFiCompanionSession(private val inner: FfiCompanionClient) : Co
     inner.hidCommand(down, button.toFfi())
   }
 
-  override suspend fun touch(x: Int, y: Int, phase: TouchPhase) {
-    inner.touch(x.coerceIn(0, 1000).toUShort(), y.coerceIn(0, 1000).toUShort(), phase.toFfi())
+  override suspend fun touch(x: Int, y: Int, phase: TouchPhase, timestampNs: Long?) {
+    val cx = x.coerceIn(0, 1000).toUShort()
+    val cy = y.coerceIn(0, 1000).toUShort()
+    if (timestampNs != null && timestampNs >= 0L) {
+      inner.touchAt(cx, cy, phase.toFfi(), timestampNs.toULong())
+    } else {
+      inner.touch(cx, cy, phase.toFfi())
+    }
   }
 
   override suspend fun swipe(

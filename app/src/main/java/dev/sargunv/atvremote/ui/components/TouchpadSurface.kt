@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -51,7 +52,6 @@ import dev.sargunv.atvremote.data.RemoteButton
 import dev.sargunv.atvremote.data.TouchPhase
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -81,11 +81,12 @@ fun NavigationPad(
   mode: NavigationMode,
   enabled: Boolean,
   hapticsEnabled: Boolean,
-  onTouch: (x: Int, y: Int, phase: TouchPhase) -> Unit,
+  onTouch: (x: Int, y: Int, phase: TouchPhase, timestampNs: Long?) -> Unit,
   onClick: () -> Unit,
   onButton: (RemoteButton, Long) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val view = LocalView.current
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
@@ -156,21 +157,26 @@ fun NavigationPad(
           .pointerInput(mode, enabled, hapticsEnabled) {
             if (!enabled) return@pointerInput
 
-            val tapSlopPx = with(density) { 12.dp.toPx() }
+            val tapSlopPx = with(density) { 10.dp.toPx() }
+            val okRadiusPx = with(density) { 48.dp.toPx() }
             val flickThresholdPx = with(density) { 36.dp.toPx() }
             val flickStepPx = with(density) { 34.dp.toPx() }
             val holdRepeatRadiusPx = with(density) { 54.dp.toPx() }
-            val dpPerPx = 1f / density.density
+            val glideHapticStepPx = with(density) { 42.dp.toPx() }
+            val metrics = context.resources.displayMetrics
+            val virtualPad =
+              AppleVirtualTouchpad(
+                xdpi = metrics.xdpi,
+                ydpi = metrics.ydpi,
+                fallbackDensityDpi = metrics.densityDpi.toFloat(),
+              )
 
             awaitEachGesture {
               val down = awaitFirstDown(requireUnconsumed = false)
-              val downTime = System.currentTimeMillis()
               val startPos = down.position
               val center = Offset(padSize.width / 2f, padSize.height / 2f)
-              val outerRadius = (minOf(padSize.width, padSize.height) / 2f).coerceAtLeast(1f)
-              val innerRadius = outerRadius * 0.34f
               val startedInCenter =
-                hypot(startPos.x - center.x, startPos.y - center.y) <= innerRadius
+                hypot(startPos.x - center.x, startPos.y - center.y) <= okRadiusPx
 
               isPressed = true
               touchPos = startPos
@@ -187,12 +193,10 @@ fun NavigationPad(
               var flickAnchor = startPos
               var heldFlickDir: PadDirection? = null
 
-              // Glide-pad (`_hidT`) state — relative delta from center (500, 500)
-              var hidActive = false
-              var hidX = 500f
-              var hidY = 500f
-              var lastGlidePos = startPos
-              var lastGlideSentMs = downTime
+              // Glide-pad (`_hidT`) state — Apple TVRUIStandardTouchProcessor virtual bounding box
+              virtualPad.begin(startPos.x, startPos.y, down.uptimeMillis)
+              var lastPos = startPos
+              var lastTimeMs = down.uptimeMillis
               var lastGlideHapticPos = startPos
 
               // Start hold timer for either center long-press Select or ring hold auto-repeat
@@ -227,27 +231,43 @@ fun NavigationPad(
                   val event = awaitPointerEvent(PointerEventPass.Main)
                   val change = event.changes.firstOrNull { it.id == down.id } ?: break
                   val pos = change.position
+                  val timeMs = change.uptimeMillis
                   touchPos = pos
+                  lastPos = pos
+                  lastTimeMs = timeMs
 
                   val totalDx = pos.x - startPos.x
                   val totalDy = pos.y - startPos.y
                   val totalDist = hypot(totalDx, totalDy)
+                  val distFromCenter = hypot(pos.x - center.x, pos.y - center.y)
 
-                  if (!hasDragged && totalDist >= tapSlopPx) {
-                    hasDragged = true
-                    centerPressed = false
-                    repeatJob?.cancel()
-                    repeatJob = null
+                  if (!hasDragged) {
+                    val shouldStartDrag =
+                      if (startedInCenter && mode == NavigationMode.FlickPad) {
+                        // Stay locked on OK (no directional wedge highlight) while the thumb
+                        // remains inside the OK disc and hasn't crossed the flick threshold.
+                        distFromCenter > okRadiusPx || totalDist >= flickThresholdPx
+                      } else {
+                        totalDist >= tapSlopPx
+                      }
+                    if (shouldStartDrag) {
+                      hasDragged = true
+                      centerPressed = false
+                      repeatJob?.cancel()
+                      repeatJob = null
+                    }
                   }
 
                   if (!change.pressed) {
-                    if (hidActive) {
-                      onTouch(
-                        hidX.roundToInt().coerceIn(0, 1000),
-                        hidY.roundToInt().coerceIn(0, 1000),
-                        TouchPhase.Release,
-                      )
-                      hidActive = false
+                    if (mode == NavigationMode.GlidePad && hasDragged && !virtualPad.isActive) {
+                      virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                      }
+                    }
+                    if (virtualPad.isActive) {
+                      virtualPad.end(pos.x, pos.y, timeMs) { ev ->
+                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                      }
                     } else if (!hasDragged && !didLongPress) {
                       if (startedInCenter) {
                         hapticConfirm()
@@ -295,47 +315,18 @@ fun NavigationPad(
                       }
                     }
                     NavigationMode.GlidePad -> {
-                      activeDirection = directionFromOffset(totalDx, totalDy)
-                      val now = System.currentTimeMillis()
-                      if (!hidActive) {
-                        hidActive = true
-                        hidX = 500f
-                        hidY = 500f
-                        lastGlidePos = pos
-                        lastGlideSentMs = now
-                        onTouch(500, 500, TouchPhase.Press)
-                      } else if (now - lastGlideSentMs >= 16L) {
-                        val moveDxDp = (pos.x - lastGlidePos.x) * dpPerPx
-                        val moveDyDp = (pos.y - lastGlidePos.y) * dpPerPx
-                        lastGlidePos = pos
-                        lastGlideSentMs = now
-
-                        // Tuned relative sensitivity (1.6 virtual units / dp).
-                        hidX += moveDxDp * 1.6f
-                        hidY += moveDyDp * 1.6f
-
-                        // Re-center before hitting edge (tvOS reverses direction if clamped at
-                        // 0/1000).
-                        if (hidX < 60f || hidX > 940f || hidY < 60f || hidY > 940f) {
-                          onTouch(
-                            hidX.roundToInt().coerceIn(0, 1000),
-                            hidY.roundToInt().coerceIn(0, 1000),
-                            TouchPhase.Release,
-                          )
-                          hidX = 500f
-                          hidY = 500f
-                          onTouch(500, 500, TouchPhase.Press)
-                        } else {
-                          onTouch(hidX.roundToInt(), hidY.roundToInt(), TouchPhase.Hold)
-                        }
-
-                        if (
-                          hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
-                            with(density) { 42.dp.toPx() }
-                        ) {
-                          lastGlideHapticPos = pos
-                          hapticTick()
-                        }
+                      // Smooth trackpad gliding uses only the soft radial thumb glow, not cardinal
+                      // D-pad wedges.
+                      activeDirection = null
+                      virtualPad.move(pos.x, pos.y, timeMs) { ev ->
+                        onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                      }
+                      if (
+                        hypot(pos.x - lastGlideHapticPos.x, pos.y - lastGlideHapticPos.y) >=
+                          glideHapticStepPx
+                      ) {
+                        lastGlideHapticPos = pos
+                        hapticTick()
                       }
                     }
                   }
@@ -343,12 +334,10 @@ fun NavigationPad(
               } finally {
                 repeatJob?.cancel()
                 flickRepeatJob?.cancel()
-                if (hidActive) {
-                  onTouch(
-                    hidX.roundToInt().coerceIn(0, 1000),
-                    hidY.roundToInt().coerceIn(0, 1000),
-                    TouchPhase.Release,
-                  )
+                if (virtualPad.isActive) {
+                  virtualPad.end(lastPos.x, lastPos.y, lastTimeMs) { ev ->
+                    onTouch(ev.x, ev.y, ev.phase, ev.timestampNs)
+                  }
                 }
                 isPressed = false
                 centerPressed = false

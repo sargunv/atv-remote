@@ -162,7 +162,8 @@ class RemoteViewModel(private val sessionManager: AtvSessionManager) : ViewModel
   fun pressButton(button: RemoteButton, holdMs: Long = 30L) =
     sessionManager.pressButton(button, holdMs)
 
-  fun touch(x: Int, y: Int, phase: TouchPhase) = sessionManager.touch(x, y, phase)
+  fun touch(x: Int, y: Int, phase: TouchPhase, timestampNs: Long? = null) =
+    sessionManager.touch(x, y, phase, timestampNs)
 
   fun click() = sessionManager.click()
 

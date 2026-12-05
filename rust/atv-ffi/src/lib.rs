@@ -469,6 +469,19 @@ impl FfiCompanionClient {
         Ok(())
     }
 
+    pub async fn touch_at(
+        &self,
+        x: u16,
+        y: u16,
+        phase: FfiTouchPhase,
+        timestamp_ns: u64,
+    ) -> Result<(), AtvError> {
+        self.client
+            .touch_at(x, y, phase.into(), timestamp_ns)
+            .await?;
+        Ok(())
+    }
+
     pub async fn swipe(
         &self,
         start_x: u16,
