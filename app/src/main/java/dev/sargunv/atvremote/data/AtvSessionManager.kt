@@ -80,6 +80,8 @@ class AtvSessionManager(
    */
   private class LiveSession(val deviceId: String, val companion: CompanionSession) {
     @Volatile var airplay: AirPlaySession? = null
+    /** False once the Companion link drops; AirPlay may keep serving until the session ends. */
+    @Volatile var companionConnected = true
   }
 
   /**
@@ -91,7 +93,7 @@ class AtvSessionManager(
   private val connectRequests = MutableStateFlow<ConnectRequest?>(null)
   private val session = MutableStateFlow<LiveSession?>(null)
   private val companion: CompanionSession?
-    get() = session.value?.companion
+    get() = session.value?.takeIf { it.companionConnected }?.companion
 
   private val airplay: AirPlaySession?
     get() = session.value?.airplay
@@ -229,15 +231,14 @@ class AtvSessionManager(
   private suspend fun runSession(initial: SavedAppleTv) {
     var device = initial
     while (connectAndServe(device)) {
-      delay(RECONNECT_DELAY_MS)
       device = _state.value.activeDevice?.takeIf { it.id == device.id } ?: device
     }
   }
 
   /**
-   * Connect to [device] and serve its events until it disconnects. Returns true after a drop (worth
-   * retrying) and false when the connection couldn't be made. Everything opened here is closed
-   * here, so a cancelled session can't touch the next one.
+   * Connect to [device] and serve its events until it disconnects, then wait out the reconnect
+   * delay. Returns true after a drop (worth retrying) and false when the connection couldn't be
+   * made. Everything opened here is closed here, so a cancelled session can't touch the next one.
    */
   private suspend fun connectAndServe(device: SavedAppleTv): Boolean {
     // The selection observer owns `activeDevice`; a session only reports its own progress.
@@ -310,10 +311,7 @@ class AtvSessionManager(
           } catch (ex: Exception) {
             ex.message
           }
-        // Stop offering this session as soon as its Companion link is gone.
-        session.compareAndSet(live, null)
-        airplayJob?.cancel()
-
+        live.companionConnected = false
         Log.w(TAG, "Companion disconnected: $reason")
         _state.update {
           it.copy(
@@ -322,6 +320,10 @@ class AtvSessionManager(
             textInput = null,
           )
         }
+        // AirPlay keeps serving lock-screen controls until the reconnect; a new selection cancels
+        // this wait and closes both.
+        delay(RECONNECT_DELAY_MS)
+        airplayJob?.cancel()
       }
       return true
     } finally {
@@ -853,7 +855,9 @@ class AtvSessionManager(
       reconnect()
     }
     val live =
-      withTimeoutOrNull(OPEN_URL_CONNECT_TIMEOUT_MS) { session.first { it?.deviceId == deviceId } }
+      withTimeoutOrNull(OPEN_URL_CONNECT_TIMEOUT_MS) {
+        session.first { it?.deviceId == deviceId && it.companionConnected }
+      }
         ?: throw IllegalStateException(
           _state.value.connectionError ?: "Couldn't reach the Apple TV. Is it on the same Wi-Fi?",
         )
