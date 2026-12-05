@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uniffi.atv_ffi.AtvException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AtvSessionManagerTest {
@@ -138,6 +139,115 @@ class AtvSessionManagerTest {
     assertEquals(49155, store.device("a").companionPort)
     assertEquals("Renamed", store.device("a").name)
     assertEquals("a", store.settings.value.activeDeviceId)
+  }
+
+  @Test
+  fun rePairingReconnectsWithTheNewCredentials() = runTest {
+    backend.connectFailure = { _, creds ->
+      if (creds == "old") AtvException.AuthenticationFailed("bad creds") else null
+    }
+    val store = FakeDeviceStore(tv("a", credentials = "old"), activeDeviceId = "a")
+    val manager = manager(store)
+    settle()
+    assertEquals(ConnectionState.Error, manager.state.value.connectionState)
+
+    store.saveDevice(store.device("a").copy(companionCredentials = "new"))
+    settle()
+
+    assertEquals(ConnectionState.Connected, manager.state.value.connectionState)
+    assertEquals("new", backend.companion("host-a").credentials)
+  }
+
+  @Test
+  fun aFailedConnectRetriesWhenTheDeviceReappearsOnMdns() = runTest {
+    var reachable = false
+    backend.connectFailure = { _, _ -> if (reachable) null else AtvException.Unreachable("off") }
+    val a = tv("a")
+    val discovery = FakeDiscovery()
+    val manager = manager(FakeDeviceStore(a, activeDeviceId = "a"), discovery)
+    advanceTimeBy(1_500)
+    runCurrent()
+    assertEquals(ConnectionState.Error, manager.state.value.connectionState)
+
+    reachable = true
+    discovery.devices.value = listOf(discovered(a, companionPort = 49153))
+    advanceTimeBy(1_500)
+    runCurrent()
+
+    assertEquals(ConnectionState.Connected, manager.state.value.connectionState)
+  }
+
+  @Test
+  fun aFailedConnectRetriesAfterABackoff() = runTest {
+    var attempts = 0
+    backend.connectFailure = { _, _ ->
+      attempts++
+      if (attempts == 1) AtvException.Timeout("no answer") else null
+    }
+    val manager = manager(FakeDeviceStore(tv("a"), activeDeviceId = "a"))
+    settle()
+
+    assertEquals(ConnectionState.Connected, manager.state.value.connectionState)
+    assertEquals(2, attempts)
+  }
+
+  @Test
+  fun aPortAlreadyOnMdnsIsSaved() = runTest {
+    val a = tv("a", companionPort = null)
+    val store = FakeDeviceStore(a, activeDeviceId = "a")
+    manager(store, FakeDiscovery(discovered(a, companionPort = 49155)))
+    settle()
+
+    assertEquals(49155, store.device("a").companionPort)
+  }
+
+  @Test
+  fun switchingDevicesDropsThePreviousDevicesData() = runTest {
+    backend.configure = {
+      if (it.host == "host-a") {
+        it.nowPlayingInfo = CompanionNowPlayingInfo(title = "A show")
+        it.upNext = UpNextPageData(listOf(UpNextEntry(identifier = "a1", title = "A next")))
+        it.apps = listOf(AppEntry("com.a", "A app"))
+      } else {
+        it.apps = listOf(AppEntry("com.b", "B app"))
+      }
+    }
+    val store = FakeDeviceStore(tv("a"), tv("b"), activeDeviceId = "a")
+    val manager = manager(store)
+    settle()
+    manager.refreshUpNext()
+    settle()
+    assertEquals("A show", manager.state.value.nowPlaying.title)
+    assertEquals(1, manager.state.value.upNextItems.size)
+
+    store.setActiveDeviceId("b")
+    settle()
+
+    assertEquals(null, manager.state.value.nowPlaying.title)
+    assertEquals(emptyList<UpNextEntry>(), manager.state.value.upNextItems)
+    assertEquals(listOf("com.b"), manager.state.value.apps.map { it.bundleId })
+  }
+
+  @Test
+  fun aRefreshForThePreviousDeviceDoesNotLandInTheNextOne() = runTest {
+    backend.configure = {
+      if (it.host == "host-a") {
+        it.apps = listOf(AppEntry("com.a", "A app"))
+      } else {
+        it.apps = listOf(AppEntry("com.b", "B app"))
+      }
+    }
+    val store = FakeDeviceStore(tv("a"), tv("b"), activeDeviceId = "a")
+    val manager = manager(store)
+    settle()
+
+    backend.companion("host-a").appListDelayMs = 5_000
+    manager.refreshAppsAndAccounts()
+    advanceTimeBy(100)
+    store.setActiveDeviceId("b")
+    settle()
+
+    assertEquals(listOf("com.b"), manager.state.value.apps.map { it.bundleId })
   }
 
   private companion object {

@@ -9,7 +9,11 @@ Expressive), and a Rust UniFFI bridge over the `ratv` crate.
   keyboard, AirPlay 2 / tunneled MRP) compiled for Android ABIs via `cargo-ndk`.
 - `app/` — Android application (`dev.sargunv.atvremote`):
   - `data/` — Native `NsdManager` mDNS discovery, encrypted credential storage,
-    Apple TV session repository wrapping the UniFFI client.
+    and the Apple TV connection over the UniFFI client. `AtvSessionManager`
+    derives one connection flow per selected device and credentials
+    (`flatMapLatest`), and publishes state derived from it. `DeviceSession` owns
+    everything tied to one connection (handles, loaded data, its coroutines).
+    JVM tests drive both with fakes in `app/src/test/.../data/SessionFakes.kt`.
   - `service/` — Foreground media & keyboard-focus bridge (`MediaSession`,
     lockscreen controls, keyboard notification, Quick Settings `TileService`).
   - `ui/` — Material 3 Expressive Compose UI: tactile trackpad & D-pad, Now

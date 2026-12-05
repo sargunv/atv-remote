@@ -79,6 +79,7 @@ class FakeCompanion(
   var nowPlayingInfo: CompanionNowPlayingInfo? = null
   var apps: List<AppEntry> = emptyList()
   var upNext: UpNextPageData = UpNextPageData()
+  var appListDelayMs: Long = 0
 
   fun emit(event: CompanionSessionEvent) {
     check(eventFlow.tryEmit(event))
@@ -110,7 +111,10 @@ class FakeCompanion(
 
   override suspend fun sleep() {}
 
-  override suspend fun appList(): List<AppEntry> = apps
+  override suspend fun appList(): List<AppEntry> {
+    delay(appListDelayMs)
+    return apps
+  }
 
   override suspend fun launchApp(bundleIdOrUrl: String) {
     log += "launch $host $bundleIdOrUrl"
