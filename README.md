@@ -26,8 +26,8 @@ replaced on every push to `main`.
 To receive automatic updates:
 
 - **F-Droid client:** open
-  [ATV Remote's repo](https://code.sargunv.dev/atv-remote/repo) on your
-  device, or scan its QR code with F-Droid:
+  [ATV Remote's repo](https://code.sargunv.dev/atv-remote/repo) on your device,
+  or scan its QR code with F-Droid:
 
   <a href="https://code.sargunv.dev/atv-remote/repo"><img src="https://code.sargunv.dev/atv-remote/repo/index.png" width="160" alt="QR code that adds ATV Remote's F-Droid repo"></a>
 
